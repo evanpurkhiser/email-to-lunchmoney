@@ -286,6 +286,24 @@ function parseArgs(args: string[]): {
   return {inputFile, outputFile, options};
 }
 
+function describeFileError(error: unknown, inputFile: string) {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+
+  const code = 'code' in error ? error.code : undefined;
+
+  if (code === 'ENOENT') {
+    return `File not found: ${inputFile}`;
+  }
+
+  if (code === 'EACCES') {
+    return `Permission denied: ${inputFile}`;
+  }
+
+  return error.message;
+}
+
 function main() {
   const args = process.argv.slice(2);
   const {inputFile, outputFile, options} = parseArgs(args);
@@ -334,23 +352,7 @@ function main() {
       'Please review the output file to ensure all sensitive data has been removed.',
     );
   } catch (error) {
-    if (error instanceof Error) {
-      // Provide more specific error messages for common issues
-      if ('code' in error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'ENOENT') {
-          console.error(`Error: File not found: ${inputFile}`);
-        } else if (code === 'EACCES') {
-          console.error(`Error: Permission denied: ${inputFile}`);
-        } else {
-          console.error(`Error: ${error.message}`);
-        }
-      } else {
-        console.error(`Error: ${error.message}`);
-      }
-    } else {
-      console.error(`Error: ${String(error)}`);
-    }
+    console.error(`Error: ${describeFileError(error, inputFile)}`);
     process.exit(1);
   }
 }
