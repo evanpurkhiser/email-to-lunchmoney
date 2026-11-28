@@ -27,21 +27,39 @@ function hasNote(note: string | null) {
   return note !== null && note !== '';
 }
 
-export async function processActions(env: Env) {
-  const stmt = env.DB.prepare(
-    'SELECT * FROM lunchmoney_actions ORDER BY date_created ASC',
-  );
-  const actionsResult = await stmt.all<LunchMoneyActionRow>();
-  const actions = actionsResult.results;
+interface PendingTransaction {
+  id: number;
+  notes: string | null;
+  payee: string;
+  amount: string;
+  category_id?: number | null;
+}
 
-  // bail if there's no pending actions to process
-  if (actions.length === 0) {
-    console.log('No pending actions to process');
-    return;
+function actionPayload(action: LunchMoneyAction, transaction: PendingTransaction) {
+  if (action.type === 'update') {
+    return {
+      transaction: {
+        id: transaction.id,
+        notes: action.note,
+        ...(action.payee === undefined ? {} : {payee: action.payee}),
+        status: action.markReviewed ? 'cleared' : 'uncleared',
+      },
+    };
   }
 
-  console.log(`Got ${actions.length} pending actions`);
+  if (action.type === 'split') {
+    return {
+      split: action.split.map(item => ({
+        amount: (item.amount / 100).toFixed(2),
+        notes: item.note,
+        category_id: transaction.category_id,
+        status: item.markReviewed ? 'cleared' : 'uncleared',
+      })),
+    };
+  }
+}
 
+async function listPendingTransactions(env: Env) {
   const now = new Date();
   const twoWeeksAgo = subDays(now, LOOKBACK_DAYS);
 
@@ -52,13 +70,16 @@ export async function processActions(env: Env) {
     pending: 'true',
   });
 
-  const txnsResp = await lunchMoneyApi(env, `/transactions?${params}`);
+  const response = await lunchMoneyApi(env, `/transactions?${params}`);
+  const transactions: PendingTransaction[] = response.transactions;
 
-  console.log(`Got ${txnsResp.transactions.length} Lunch Money Transactions`);
+  console.log(`Got ${transactions.length} Lunch Money Transactions`);
 
-  // iterate through all actions and then use transactions.find to locate a
-  // transaction that has a matching payee name to what's expected in the
-  // action as well as matching amount
+  return transactions;
+}
+
+async function applyActions(env: Env, actions: readonly LunchMoneyActionRow[]) {
+  const transactions = await listPendingTransactions(env);
   const processedActionIds: number[] = [];
 
   // track which transactions we've already assigned
@@ -69,10 +90,10 @@ export async function processActions(env: Env) {
 
     // Find matching transaction by payee name. Look for newest transactions
     // first, since we're processing actions in order of newest to oldest
-    const matchingTransaction = txnsResp.transactions
+    const matchingTransaction = transactions
       .reverse()
       .find(
-        (txn: any) =>
+        txn =>
           !assignedTransactions.includes(txn.id) &&
           !hasNote(txn.notes) &&
           txn.payee === action.match.expectedPayee &&
@@ -90,36 +111,12 @@ export async function processActions(env: Env) {
       actionRow,
     });
 
-    // In a try catch try to process the lunch money action with the found
-    // transaction. Either `update` which will just set the note, or `split`
-    // which spits the transaction and sets the note from each split
     try {
-      if (action.type === 'update') {
-        const transaction = {
-          id: matchingTransaction.id,
-          notes: action.note,
-          ...(action.payee === undefined ? {} : {payee: action.payee}),
-          status: action.markReviewed ? 'cleared' : 'uncleared',
-        };
-
+      const payload = actionPayload(action, matchingTransaction);
+      if (payload) {
         await lunchMoneyApi(env, `/transactions/${matchingTransaction.id}`, {
           method: 'PUT',
-          body: JSON.stringify({transaction}),
-        });
-      }
-
-      if (action.type === 'split') {
-        // Convert split data from our format to API format
-        const split = action.split.map(item => ({
-          amount: (item.amount / 100).toFixed(2),
-          notes: item.note,
-          category_id: matchingTransaction.category_id,
-          status: item.markReviewed ? 'cleared' : 'uncleared',
-        }));
-
-        await lunchMoneyApi(env, `/transactions/${matchingTransaction.id}`, {
-          method: 'PUT',
-          body: JSON.stringify({split}),
+          body: JSON.stringify(payload),
         });
       }
 
@@ -133,6 +130,26 @@ export async function processActions(env: Env) {
       console.error(`Failed to process action ${actionRow.id}:`, error);
     }
   }
+
+  return processedActionIds;
+}
+
+export async function processActions(env: Env) {
+  const stmt = env.DB.prepare(
+    'SELECT * FROM lunchmoney_actions ORDER BY date_created ASC',
+  );
+  const actionsResult = await stmt.all<LunchMoneyActionRow>();
+  const actions = actionsResult.results;
+
+  // bail if there's no pending actions to process
+  if (actions.length === 0) {
+    console.log('No pending actions to process');
+    return;
+  }
+
+  console.log(`Got ${actions.length} pending actions`);
+
+  const processedActionIds = await applyActions(env, actions);
 
   // Bulk remove processed actions
   if (processedActionIds.length > 0) {

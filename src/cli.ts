@@ -1,11 +1,12 @@
 #!/usr/bin/env tsx
 
-import PostalMime from 'postal-mime';
+import PostalMime, {type Email} from 'postal-mime';
 
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 
 import {DEFAULT_EMAIL_PROCESSORS} from './processors';
+import type {EmailProcessor} from './types';
 
 function usage() {
   console.error('Usage: email-to-lunchmoney test <path-to-eml-file>');
@@ -15,6 +16,26 @@ function makeEnv(): Env {
   return {
     OPENAI_API_KEY: process.env.OPENAI_API_KEY ?? '',
   } as Env;
+}
+
+async function reportProcessor(processor: EmailProcessor, email: Email) {
+  console.log(`\n[${processor.identifier}] processing`);
+
+  try {
+    const action = await processor.process(email, makeEnv());
+
+    if (action === null) {
+      console.log(`[${processor.identifier}] action: null`);
+      return;
+    }
+
+    console.log(`[${processor.identifier}] action:`);
+    console.log(JSON.stringify(action, null, 2));
+  } catch (error) {
+    process.exitCode = 1;
+    console.error(`[${processor.identifier}] failed:`);
+    console.error(error);
+  }
 }
 
 async function testEmail(path: string) {
@@ -44,23 +65,7 @@ async function testEmail(path: string) {
   );
 
   for (const processor of processors) {
-    console.log(`\n[${processor.identifier}] processing`);
-
-    try {
-      const action = await processor.process(email, makeEnv());
-
-      if (action === null) {
-        console.log(`[${processor.identifier}] action: null`);
-        continue;
-      }
-
-      console.log(`[${processor.identifier}] action:`);
-      console.log(JSON.stringify(action, null, 2));
-    } catch (error) {
-      process.exitCode = 1;
-      console.error(`[${processor.identifier}] failed:`);
-      console.error(error);
-    }
+    await reportProcessor(processor, email);
   }
 }
 
