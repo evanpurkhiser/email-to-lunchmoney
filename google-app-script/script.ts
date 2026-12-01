@@ -43,44 +43,53 @@ function findAndForwardEmails() {
   }
 
   for (const thread of threads) {
-    const messages = thread.getMessages();
-    const lastMessage = messages[messages.length - 1];
+    forwardThread(thread, gmailLabel, ingestUrl, ingestToken);
+  }
+}
 
-    const subject = lastMessage.getSubject();
-    const rawBody = lastMessage.getRawContent();
+function forwardThread(
+  thread: GoogleAppsScript.Gmail.GmailThread,
+  gmailLabel: GoogleAppsScript.Gmail.GmailLabel,
+  ingestUrl: string,
+  ingestToken: string,
+) {
+  const messages = thread.getMessages();
+  const lastMessage = messages[messages.length - 1];
 
-    // Base64 encode the raw email content to prevent line wrapping issues that
-    // could corrupt MIME structure and attachments during transmission
-    const encodedBody = Utilities.base64Encode(rawBody);
+  const subject = lastMessage.getSubject();
+  const rawBody = lastMessage.getRawContent();
 
-    try {
-      // POST to the Worker endpoint
-      const response = UrlFetchApp.fetch(ingestUrl, {
-        method: 'post',
-        headers: {
-          Authorization: `Bearer ${ingestToken}`,
-        },
-        payload: encodedBody,
-        muteHttpExceptions: true,
-      });
+  // Base64 encode the raw email content to prevent line wrapping issues that
+  // could corrupt MIME structure and attachments during transmission
+  const encodedBody = Utilities.base64Encode(rawBody);
 
-      const statusCode = response.getResponseCode();
+  try {
+    // POST to the Worker endpoint
+    const response = UrlFetchApp.fetch(ingestUrl, {
+      method: 'post',
+      headers: {
+        Authorization: `Bearer ${ingestToken}`,
+      },
+      payload: encodedBody,
+      muteHttpExceptions: true,
+    });
 
-      if (statusCode === 202) {
-        Logger.log(`Successfully sent email: ${subject}`);
-        thread.removeLabel(gmailLabel);
-      } else {
-        const responseBody = response.getContentText();
-        Logger.log(
-          `Failed to send email "${subject}". Status: ${statusCode}, Response: ${responseBody}`,
-        );
-        // Remove label even on failure to avoid reprocessing (per design decision)
-        thread.removeLabel(gmailLabel);
-      }
-    } catch (error) {
-      Logger.log(`Error sending email "${subject}": ${error}`);
-      // Remove label even on error to avoid reprocessing
+    const statusCode = response.getResponseCode();
+
+    if (statusCode === 202) {
+      Logger.log(`Successfully sent email: ${subject}`);
+      thread.removeLabel(gmailLabel);
+    } else {
+      const responseBody = response.getContentText();
+      Logger.log(
+        `Failed to send email "${subject}". Status: ${statusCode}, Response: ${responseBody}`,
+      );
+      // Remove label even on failure to avoid reprocessing (per design decision)
       thread.removeLabel(gmailLabel);
     }
+  } catch (error) {
+    Logger.log(`Error sending email "${subject}": ${error}`);
+    // Remove label even on error to avoid reprocessing
+    thread.removeLabel(gmailLabel);
   }
 }
