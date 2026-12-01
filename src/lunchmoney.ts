@@ -49,12 +49,16 @@ function actionPayload(action: LunchMoneyAction, transaction: PendingTransaction
 
   if (action.type === 'split') {
     return {
-      split: action.split.map(item => ({
-        amount: (item.amount / 100).toFixed(2),
-        notes: item.note,
-        category_id: transaction.category_id,
-        status: item.markReviewed ? 'cleared' : 'uncleared',
-      })),
+      split: action.split.map(item => {
+        const dollars = item.amount / 100;
+
+        return {
+          amount: dollars.toFixed(2),
+          notes: item.note,
+          category_id: transaction.category_id,
+          status: item.markReviewed ? 'cleared' : 'uncleared',
+        };
+      }),
     };
   }
 }
@@ -87,6 +91,8 @@ async function applyActions(env: Env, actions: readonly LunchMoneyActionRow[]) {
 
   for (const actionRow of actions) {
     const action: LunchMoneyAction = JSON.parse(actionRow.action);
+    const expectedDollars = action.match.expectedTotal / 100;
+    const expectedAmount = expectedDollars.toFixed(4);
 
     // Find matching transaction by payee name. Look for newest transactions
     // first, since we're processing actions in order of newest to oldest
@@ -97,7 +103,7 @@ async function applyActions(env: Env, actions: readonly LunchMoneyActionRow[]) {
           !assignedTransactions.includes(txn.id) &&
           !hasNote(txn.notes) &&
           txn.payee === action.match.expectedPayee &&
-          txn.amount === (action.match.expectedTotal / 100).toFixed(4),
+          txn.amount === expectedAmount,
       );
 
     // if we can't find the transaction skip it
