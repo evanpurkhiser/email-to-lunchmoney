@@ -11,13 +11,15 @@ import type {CloudflareLineItem} from './types';
  */
 async function extractPdfText(pdfBuffer: ArrayBuffer): Promise<string> {
   const pdf = await getDocument({data: pdfBuffer}).promise;
-  const pageTexts = await Promise.all(
-    Array.from({length: pdf.numPages}, (_, i) => i + 1).map(async pageNum => {
+  const pageReads = Array.from({length: pdf.numPages}, (_, i) => i + 1).map(
+    async pageNum => {
       const page = await pdf.getPage(pageNum);
       const textContent = await page.getTextContent();
       return textContent.items.map(item => ('str' in item ? item.str : '')).join(' ');
-    }),
+    },
   );
+
+  const pageTexts = await Promise.all(pageReads);
 
   return pageTexts.join('\n').trim();
 }
