@@ -21,7 +21,8 @@ export function formatOldActionsMessage(oldActions: LunchMoneyActionRow[]): stri
     const action = JSON.parse(actionRow.action) as LunchMoneyAction;
     const date = new Date(actionRow.date_created).toLocaleDateString();
     const payee = action.match.expectedPayee;
-    const amount = (action.match.expectedTotal / 100).toFixed(2);
+    const dollars = action.match.expectedTotal / 100;
+    const amount = dollars.toFixed(2);
 
     const actionLabel = action.type === 'split' ? 'Split' : 'Update';
 
