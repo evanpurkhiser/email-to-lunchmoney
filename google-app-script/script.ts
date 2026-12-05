@@ -43,48 +43,59 @@ function findAndForwardEmails() {
   }
 
   for (const thread of threads) {
-    // Gmail groups related emails (e.g. a ride receipt and a later tip
-    // receipt for the same trip) into a single thread. Every message in the
-    // thread needs to be forwarded, not just the last one, or earlier
-    // messages are silently dropped.
-    const messages = thread.getMessages();
+    forwardThread(thread, gmailLabel, ingestUrl, ingestToken);
+  }
+}
 
-    for (const message of messages) {
-      const subject = message.getSubject();
-      const rawBody = message.getRawContent();
+function forwardThread(
+  thread: GoogleAppsScript.Gmail.GmailThread,
+  gmailLabel: GoogleAppsScript.Gmail.GmailLabel,
+  ingestUrl: string,
+  ingestToken: string,
+) {
+  // A thread can hold several receipts, such as a ride and its later tip.
+  for (const message of thread.getMessages()) {
+    forwardMessage(message, ingestUrl, ingestToken);
+  }
 
-      // Base64 encode the raw email content to prevent line wrapping issues that
-      // could corrupt MIME structure and attachments during transmission
-      const encodedBody = Utilities.base64Encode(rawBody);
+  // Remove label even on failure or error to avoid reprocessing
+  thread.removeLabel(gmailLabel);
+}
 
-      try {
-        // POST to the Worker endpoint
-        const response = UrlFetchApp.fetch(ingestUrl, {
-          method: 'post',
-          headers: {
-            Authorization: `Bearer ${ingestToken}`,
-          },
-          payload: encodedBody,
-          muteHttpExceptions: true,
-        });
+function forwardMessage(
+  message: GoogleAppsScript.Gmail.GmailMessage,
+  ingestUrl: string,
+  ingestToken: string,
+) {
+  const subject = message.getSubject();
+  const rawBody = message.getRawContent();
 
-        const statusCode = response.getResponseCode();
+  // Base64 encode the raw email content to prevent line wrapping issues that
+  // could corrupt MIME structure and attachments during transmission
+  const encodedBody = Utilities.base64Encode(rawBody);
 
-        if (statusCode === 202) {
-          Logger.log(`Successfully sent email: ${subject}`);
-        } else {
-          const responseBody = response.getContentText();
-          Logger.log(
-            `Failed to send email "${subject}". Status: ${statusCode}, Response: ${responseBody}`,
-          );
-        }
-      } catch (error) {
-        Logger.log(`Error sending email "${subject}": ${error}`);
-      }
+  try {
+    // POST to the Worker endpoint
+    const response = UrlFetchApp.fetch(ingestUrl, {
+      method: 'post',
+      headers: {
+        Authorization: `Bearer ${ingestToken}`,
+      },
+      payload: encodedBody,
+      muteHttpExceptions: true,
+    });
+
+    const statusCode = response.getResponseCode();
+
+    if (statusCode === 202) {
+      Logger.log(`Successfully sent email: ${subject}`);
+    } else {
+      const responseBody = response.getContentText();
+      Logger.log(
+        `Failed to send email "${subject}". Status: ${statusCode}, Response: ${responseBody}`,
+      );
     }
-
-    // Remove the label once every message in the thread has been attempted,
-    // regardless of individual success/failure, to avoid reprocessing
-    thread.removeLabel(gmailLabel);
+  } catch (error) {
+    Logger.log(`Error sending email "${subject}": ${error}`);
   }
 }

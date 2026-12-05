@@ -15,23 +15,31 @@ function parseUsdToCents(value: string) {
 }
 
 function formatUsdFromCents(cents: number) {
-  return (cents / 100).toLocaleString('en-US', {
+  const dollars = cents / 100;
+  return dollars.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
 }
 
-function process(email: Email) {
-  if (!email.html) {
-    throw new Error('Chase flights receipt email has no HTML content');
+function parseRoute(emailText: string, confirmationLine: string) {
+  const confirmationIndex = emailText.indexOf(confirmationLine);
+  const airportCodes = [
+    ...emailText.slice(Math.max(0, confirmationIndex)).matchAll(AIRPORT_CODE_REGEX),
+  ].map(match => match[1]);
+
+  if (airportCodes.length < 2) {
+    throw new Error('Failed to match route from Chase receipt');
   }
 
-  const emailText = htmlToText(email.html);
+  return {origin: airportCodes[0], destination: airportCodes[1]};
+}
 
+function parseReceipt(emailText: string) {
   // 100% points redemptions should not create Lunch Money updates.
   const billedToCardMatch = emailText.match(BILLED_TO_CARD_REGEX);
   if (!billedToCardMatch) {
-    return Promise.resolve(null);
+    return null;
   }
 
   const confirmationMatch = emailText.match(CONFIRMATION_REGEX);
@@ -49,32 +57,47 @@ function process(email: Email) {
     throw new Error('Failed to match points redeemed from Chase receipt');
   }
 
-  const confirmationIndex = emailText.indexOf(confirmationMatch[0]);
-  const airportCodes = [
-    ...emailText.slice(Math.max(0, confirmationIndex)).matchAll(AIRPORT_CODE_REGEX),
-  ].map(match => match[1]);
-
-  if (airportCodes.length < 2) {
-    throw new Error('Failed to match route from Chase receipt');
-  }
-
-  const origin = airportCodes[0];
-  const destination = airportCodes[1];
-
+  const route = parseRoute(emailText, confirmationMatch[0]);
   const originalPriceValue = originalPriceMatch?.[1] ?? tripTotalMatch?.[1];
   if (!originalPriceValue) {
     throw new Error('Failed to match original price from Chase receipt');
   }
 
-  const originalPriceCents = parseUsdToCents(originalPriceValue);
-  const billedToCardCents = parseUsdToCents(billedToCardMatch[1]);
-  const pointsRedeemed = pointsRedeemedMatch[1];
+  return {
+    ...route,
+    confirmation: confirmationMatch[1],
+    originalPriceCents: parseUsdToCents(originalPriceValue),
+    billedToCardCents: parseUsdToCents(billedToCardMatch[1]),
+    pointsRedeemed: pointsRedeemedMatch[1],
+  };
+}
+
+function process(email: Email) {
+  if (!email.html) {
+    throw new Error('Chase flights receipt email has no HTML content');
+  }
+
+  const emailText = htmlToText(email.html);
+
+  const receipt = parseReceipt(emailText);
+  if (!receipt) {
+    return Promise.resolve(null);
+  }
+
+  const {
+    origin,
+    destination,
+    confirmation,
+    originalPriceCents,
+    billedToCardCents,
+    pointsRedeemed,
+  } = receipt;
   const discountPercent = Math.round(
     ((originalPriceCents - billedToCardCents) / originalPriceCents) * 100,
   );
   const originalPriceDisplay = formatUsdFromCents(originalPriceCents);
 
-  const note = `${origin} → ${destination} (${confirmationMatch[1]}) [used ${pointsRedeemed} pts, ${discountPercent}% discount, originally $${originalPriceDisplay}]`;
+  const note = `${origin} → ${destination} (${confirmation}) [used ${pointsRedeemed} pts, ${discountPercent}% discount, originally $${originalPriceDisplay}]`;
 
   const match: LunchMoneyMatch = {
     expectedPayee: 'Chase Travel',

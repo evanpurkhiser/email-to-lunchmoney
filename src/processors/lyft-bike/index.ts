@@ -1,8 +1,10 @@
-import {addDays, differenceInMinutes, format, isBefore, parse} from 'date-fns';
+import {parse} from 'date-fns';
 import {convert as htmlToText} from 'html-to-text';
 import type {Email} from 'postal-mime';
 
 import type {EmailProcessor, LunchMoneyMatch, LunchMoneyUpdate} from 'src/types';
+
+import {describeRideWindow} from '../ride-window';
 
 /**
  * Matches ride details
@@ -44,14 +46,8 @@ function process(email: Email) {
   const costDetails = costMatch.groups as unknown as CostDetails;
 
   const start = parse(rideDetails.startTime, 'h:mm a', new Date());
-  let end = parse(rideDetails.endTime, 'h:mm a', new Date());
-
-  if (isBefore(end, start)) {
-    end = addDays(end, 1);
-  }
-
-  const formattedStart = format(start, 'HH:mm');
-  const duration = differenceInMinutes(end, start);
+  const end = parse(rideDetails.endTime, 'h:mm a', new Date());
+  const rideWindow = describeRideWindow(start, end);
   const {startLocation, endLocation} = rideDetails;
 
   const costInCents = Number(costDetails.totalCostUsd.replace('.', ''));
@@ -61,22 +57,20 @@ function process(email: Email) {
     return Promise.resolve(null);
   }
 
-  const note = `${startLocation} → ${endLocation} [${formattedStart}, ${duration}m]`;
+  const note = `${startLocation} → ${endLocation} ${rideWindow}`;
 
   const match: LunchMoneyMatch = {
     expectedPayee: 'Lyft',
     expectedTotal: costInCents,
   };
 
-  const updateAction: LunchMoneyUpdate = {
+  return Promise.resolve<LunchMoneyUpdate>({
     type: 'update',
     match,
     note,
     payee: 'Lyft Bike',
     markReviewed: true,
-  };
-
-  return Promise.resolve(updateAction);
+  });
 }
 
 function matchEmail(email: Email) {

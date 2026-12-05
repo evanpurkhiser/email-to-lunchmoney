@@ -37,6 +37,19 @@ const RECEIPT_CHECKOUT_REGEX = /Check-out\s+(?:\w+,\s+)?(\w+\s+\d{1,2},\s+\d{4})
 const RECEIPT_AMOUNT_REGEX =
   /(?:(?:Amount paid on .+?|Total Price)\s+US\$\s*|You paid \$)([\d,]+\.?\d*)/;
 
+function describeStay(checkIn: string, checkOut: string) {
+  const checkInDate = parse(checkIn, 'MMMM d, yyyy', new Date());
+  const checkOutDate = parse(checkOut, 'MMMM d, yyyy', new Date());
+  const checkInFmt = format(checkInDate, 'MMM d');
+  const checkOutFmt = format(checkOutDate, 'MMM d');
+
+  const nights = Math.round(
+    (checkOutDate.getTime() - checkInDate.getTime()) / (1000 * 60 * 60 * 24),
+  );
+
+  return `${checkInFmt}–${checkOutFmt} (${nights} night${nights !== 1 ? 's' : ''})`;
+}
+
 function process(email: Email) {
   const emailText = email.text!;
 
@@ -63,21 +76,12 @@ function process(email: Email) {
 
   const property = propertyMatch[1].trim().replaceAll(/\s+/g, ' ');
 
-  const checkInDate = parse(checkInMatch[1], 'MMMM d, yyyy', new Date());
-  const checkOutDate = parse(checkOutMatch[1], 'MMMM d, yyyy', new Date());
-  const checkInFmt = format(checkInDate, 'MMM d');
-  const checkOutFmt = format(checkOutDate, 'MMM d');
-
-  // Calculate number of nights
-  const nights = Math.round(
-    (checkOutDate.getTime() - checkInDate.getTime()) / (1000 * 60 * 60 * 24),
-  );
-
+  const stay = describeStay(checkInMatch[1], checkOutMatch[1]);
   const totalCents = Math.round(
     Number.parseFloat(amountMatch[1].replaceAll(',', '')) * 100,
   );
 
-  const note = `${property} — ${checkInFmt}–${checkOutFmt} (${nights} night${nights !== 1 ? 's' : ''})`;
+  const note = `${property} — ${stay}`;
 
   const match: LunchMoneyMatch = {
     expectedPayee: 'Booking.com',

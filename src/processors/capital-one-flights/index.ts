@@ -9,7 +9,8 @@ const FROM_ADDRESS = 'capitalone@capitalonebooking.com';
 const SUBJECT_PREFIX = 'View your flight details for your';
 
 function formatUsdFromCents(cents: number) {
-  return (cents / 100).toLocaleString('en-US', {
+  const dollars = cents / 100;
+  return dollars.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
