@@ -33,6 +33,9 @@ function recordAction(action: LunchMoneyAction, source: string, env: Env) {
     .run();
 }
 
+/**
+ * Processes an email, returning false if any matching processor failed
+ */
 async function processEmail(email: Email, env: Env) {
   console.log(`Processing email from: ${email.from?.address}`);
 
@@ -55,16 +58,21 @@ async function processEmail(email: Email, env: Env) {
       if (action !== null) {
         await recordAction(action, processor.identifier, env);
       }
+
+      return true;
     } catch (error) {
       captureException(error);
       console.error('Failed to process email', {
         processor: processor.identifier,
         error: getErrorDetails(error),
       });
+
+      return false;
     }
   });
 
-  await Promise.all(results);
+  const succeeded = await Promise.all(results);
+  return succeeded.every(Boolean);
 }
 
 /**
@@ -81,6 +89,15 @@ async function recordReceivedEmail(messageId: string, env: Env) {
 }
 
 /**
+ * Forgets an email's Message-ID, so a later resend processes it again
+ */
+function forgetReceivedEmail(messageId: string, env: Env) {
+  return env.DB.prepare('DELETE FROM received_emails WHERE message_id = ?')
+    .bind(messageId)
+    .run();
+}
+
+/**
  * Process a base64-encoded raw email
  */
 async function processRawEmail(base64Content: string, env: Env) {
@@ -94,7 +111,12 @@ async function processRawEmail(base64Content: string, env: Env) {
     return;
   }
 
-  await processEmail(email, env);
+  const processed = await processEmail(email, env);
+
+  // A failed email stays retryable by relabeling its thread
+  if (!processed && email.messageId) {
+    await forgetReceivedEmail(email.messageId, env);
+  }
 }
 
 // Create Hono app with Env types

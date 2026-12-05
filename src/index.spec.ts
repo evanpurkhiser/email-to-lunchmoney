@@ -116,6 +116,28 @@ describe('/ingest Endpoint', () => {
     expect(results).toHaveLength(1);
   });
 
+  it('processes an email again when it failed the first time', async () => {
+    const failingProcessor: EmailProcessor = {
+      identifier: 'failing',
+      matchEmail: () => true,
+      process: vi.fn(() => Promise.reject(new Error('parse failed'))),
+    };
+    overrideProcessors([failingProcessor]);
+
+    const emailWithId = `Message-ID: <receipt-1@example.com>\r\n${fixtureEmail}`;
+    await ingest(emailWithId);
+
+    // Ingest processes in the background, so wait for the failure to clear
+    // the recorded Message-ID before sending the email again
+    await vi.waitFor(async () => {
+      const {results} = await env.DB.prepare('SELECT * FROM received_emails').all();
+      expect(results).toHaveLength(0);
+    });
+    await ingest(emailWithId);
+
+    await vi.waitFor(() => expect(failingProcessor.process).toHaveBeenCalledTimes(2));
+  });
+
   it('processes an email without a Message-ID each time it is sent', async () => {
     await ingest(fixtureEmail);
     await ingest(fixtureEmail);
