@@ -1,8 +1,10 @@
-import {addDays, differenceInMinutes, format, isBefore, parse} from 'date-fns';
+import {parse} from 'date-fns';
 import {convert as htmlToText} from 'html-to-text';
 import type {Email} from 'postal-mime';
 
 import type {EmailProcessor, LunchMoneyMatch, LunchMoneyUpdate} from 'src/types';
+
+import {describeRideWindow} from '../ride-window';
 
 /**
  * Matches ride events with time and address on the same line
@@ -43,16 +45,11 @@ function process(email: Email) {
   });
 
   const start = events[0].date;
-  let end = events[events.length - 1].date;
+  const end = events[events.length - 1].date;
+  const rideWindow = describeRideWindow(start, end);
 
-  if (isBefore(end, start)) {
-    end = addDays(end, 1);
-  }
-
-  const formattedStart = format(start, 'HH:mm');
-  const duration = differenceInMinutes(end, start);
   const eventPath = events.map(e => e.address).join(' → ');
-  const note = `${eventPath} [${formattedStart}, ${duration}m]`;
+  const note = `${eventPath} ${rideWindow}`;
 
   const paymentMatches = [...emailText.matchAll(UBER_PAYMENT_REGEX)];
 

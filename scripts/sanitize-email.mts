@@ -116,69 +116,40 @@ interface SanitizeOptions {
   city?: string;
 }
 
-function sanitizeEmail(
-  content: string,
+function compileOptionalRedaction(value: string | undefined) {
+  return value ? new RegExp(escapeRegex(value).replace(/\s+/g, '\\s+'), 'gi') : undefined;
+}
+
+function compileRedactions(
   originalEmail: string,
   originalUsername: string,
-  options: SanitizeOptions = {},
-): string {
-  // Parse headers and body
-  const {headers, body, lineEnding} = parseHeaders(content);
+  options: SanitizeOptions,
+) {
+  return {
+    emailRegex: new RegExp(escapeRegex(originalEmail), 'gi'),
+    usernameRegex: new RegExp(escapeRegex(originalUsername), 'gi'),
+    nameRegex: compileOptionalRedaction(options.name),
+    addressRegex: compileOptionalRedaction(options.address),
+    cityRegex: compileOptionalRedaction(options.city),
+  };
+}
 
-  // Filter to allowed headers only
-  const filteredHeaders = filterHeaders(headers);
-
-  // Compile all regexes once at the start for better performance
-  const emailRegex = new RegExp(escapeRegex(originalEmail), 'gi');
-  const usernameRegex = new RegExp(escapeRegex(originalUsername), 'gi');
-
-  // Compile optional regexes if provided
-  let nameRegex: RegExp | undefined;
-  if (options.name) {
-    // Fix ReDoS: use \s+ instead of ' +' to safely match variable whitespace
-    const escapedName = escapeRegex(options.name).replace(/\s+/g, '\\s+');
-    nameRegex = new RegExp(escapedName, 'gi');
-  }
-
-  let addressRegex: RegExp | undefined;
-  if (options.address) {
-    const escapedAddress = escapeRegex(options.address).replace(/\s+/g, '\\s+');
-    addressRegex = new RegExp(escapedAddress, 'gi');
-  }
-
-  let cityRegex: RegExp | undefined;
-  if (options.city) {
-    const escapedCity = escapeRegex(options.city).replace(/\s+/g, '\\s+');
-    cityRegex = new RegExp(escapedCity, 'gi');
-  }
-
+function redactBody(
+  body: string,
+  originalUsername: string,
+  {
+    emailRegex,
+    usernameRegex,
+    nameRegex,
+    addressRegex,
+    cityRegex,
+  }: ReturnType<typeof compileRedactions>,
+) {
   // For username with zero-width breaks in HTML
   const usernameWithBreaks = `${originalUsername.split('').join('&#8203;')}&#8203;`;
   const usernameWithBreaksRegex = new RegExp(escapeRegex(usernameWithBreaks), 'g');
   const redactedUsernameWithBreaks = `${REDACTED_USERNAME.split('').join('&#8203;')}&#8203;`;
 
-  // Sanitize header values
-  const sanitizedHeaders = filteredHeaders.map(header => {
-    let value = header.value;
-
-    // Redact email addresses and username in header
-    value = value.replace(emailRegex, REDACTED_EMAIL);
-    value = value.replace(usernameRegex, REDACTED_USERNAME);
-
-    // Redact personal name if provided
-    if (nameRegex) {
-      value = value.replace(nameRegex, REDACTED_NAME);
-    }
-
-    // Redact Message-Id
-    if (header.name.toLowerCase() === 'message-id') {
-      value = value.replace(/<[^>]+>/, '<REDACTED@example.com>');
-    }
-
-    return {name: header.name, value};
-  });
-
-  // Sanitize body
   let sanitizedBody = body;
 
   // Redact email addresses
@@ -230,10 +201,68 @@ function sanitizeEmail(
   );
   sanitizedBody = sanitizedBody.replace(/(check=3D)[A-Fa-f0-9]+/g, '$1REDACTED_CHECK');
 
+  return sanitizedBody;
+}
+
+function sanitizeEmail(
+  content: string,
+  originalEmail: string,
+  originalUsername: string,
+  options: SanitizeOptions = {},
+): string {
+  const {headers, body, lineEnding} = parseHeaders(content);
+  const redactions = compileRedactions(originalEmail, originalUsername, options);
+  const {emailRegex, usernameRegex, nameRegex} = redactions;
+
+  // Sanitize header values
+  const sanitizedHeaders = filterHeaders(headers).map(header => {
+    let value = header.value;
+
+    // Redact email addresses and username in header
+    value = value.replace(emailRegex, REDACTED_EMAIL);
+    value = value.replace(usernameRegex, REDACTED_USERNAME);
+
+    // Redact personal name if provided
+    if (nameRegex) {
+      value = value.replace(nameRegex, REDACTED_NAME);
+    }
+
+    // Redact Message-Id
+    if (header.name.toLowerCase() === 'message-id') {
+      value = value.replace(/<[^>]+>/, '<REDACTED@example.com>');
+    }
+
+    return {name: header.name, value};
+  });
+
+  const sanitizedBody = redactBody(body, originalUsername, redactions);
+
   // Reconstruct email using original line ending style
   const headerLines = sanitizedHeaders.map(h => `${h.name}: ${h.value}`).join(lineEnding);
 
   return `${headerLines}${lineEnding}${lineEnding}${sanitizedBody}`;
+}
+
+function printUsage() {
+  console.error(
+    'Usage: npx tsx scripts/sanitize-email.mts <input.eml> [output.eml] [options]',
+  );
+  console.error('');
+  console.error('If output.eml is not specified, the input file will be overwritten.');
+  console.error('');
+  console.error('Options:');
+  console.error('  --name "First Last"        Redact this name');
+  console.error('  --address "123 Street St"  Redact this street address');
+  console.error('  --city "City, ST 12345"    Redact this city/state/zip');
+  console.error('');
+  console.error('Examples:');
+  console.error('  npx tsx scripts/sanitize-email.mts email.eml');
+  console.error(
+    '  npx tsx scripts/sanitize-email.mts email.eml --name "John Doe" --address "123 Main St"',
+  );
+  console.error(
+    '  npx tsx scripts/sanitize-email.mts original.eml output.eml --city "New York, NY 10001"',
+  );
 }
 
 function parseArgs(args: string[]): {
@@ -259,31 +288,57 @@ function parseArgs(args: string[]): {
   }
 
   if (files.length < 1) {
-    console.error(
-      'Usage: npx tsx scripts/sanitize-email.mts <input.eml> [output.eml] [options]',
-    );
-    console.error('');
-    console.error('If output.eml is not specified, the input file will be overwritten.');
-    console.error('');
-    console.error('Options:');
-    console.error('  --name "First Last"        Redact this name');
-    console.error('  --address "123 Street St"  Redact this street address');
-    console.error('  --city "City, ST 12345"    Redact this city/state/zip');
-    console.error('');
-    console.error('Examples:');
-    console.error('  npx tsx scripts/sanitize-email.mts email.eml');
-    console.error(
-      '  npx tsx scripts/sanitize-email.mts email.eml --name "John Doe" --address "123 Main St"',
-    );
-    console.error(
-      '  npx tsx scripts/sanitize-email.mts original.eml output.eml --city "New York, NY 10001"',
-    );
+    printUsage();
     process.exit(1);
   }
 
   const [inputFile, outputFile = files[0]] = files;
 
   return {inputFile, outputFile, options};
+}
+
+function reportRedactions(
+  inputFile: string,
+  email: string,
+  username: string,
+  options: SanitizeOptions,
+) {
+  if (email === 'user@example.com') {
+    console.warn(
+      'Warning: Could not extract email from To: header. Some sensitive data may not be redacted.',
+    );
+  }
+
+  console.log(`Sanitizing email file: ${inputFile}`);
+  console.log(`  Email: ${email} → ${REDACTED_EMAIL}`);
+  console.log(`  Username: ${username} → ${REDACTED_USERNAME}`);
+  if (options.name) {
+    console.log(`  Name: ${options.name} → ${REDACTED_NAME}`);
+  }
+  if (options.address) {
+    console.log(`  Address: ${options.address} → 123 Test Street`);
+  }
+  if (options.city) {
+    console.log(`  City: ${options.city} → Test City, TS 12345`);
+  }
+}
+
+function describeFileError(error: unknown, inputFile: string) {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+
+  const code = 'code' in error ? error.code : undefined;
+
+  if (code === 'ENOENT') {
+    return `File not found: ${inputFile}`;
+  }
+
+  if (code === 'EACCES') {
+    return `Permission denied: ${inputFile}`;
+  }
+
+  return error.message;
 }
 
 function main() {
@@ -299,24 +354,7 @@ function main() {
     const email = emailMatch ? emailMatch[1] || emailMatch[2] : 'user@example.com';
     const username = email.split('@')[0];
 
-    if (email === 'user@example.com') {
-      console.warn(
-        'Warning: Could not extract email from To: header. Some sensitive data may not be redacted.',
-      );
-    }
-
-    console.log(`Sanitizing email file: ${inputFile}`);
-    console.log(`  Email: ${email} → ${REDACTED_EMAIL}`);
-    console.log(`  Username: ${username} → ${REDACTED_USERNAME}`);
-    if (options.name) {
-      console.log(`  Name: ${options.name} → ${REDACTED_NAME}`);
-    }
-    if (options.address) {
-      console.log(`  Address: ${options.address} → 123 Test Street`);
-    }
-    if (options.city) {
-      console.log(`  City: ${options.city} → Test City, TS 12345`);
-    }
+    reportRedactions(inputFile, email, username, options);
 
     const sanitized = sanitizeEmail(content, email, username, options);
 
@@ -334,23 +372,7 @@ function main() {
       'Please review the output file to ensure all sensitive data has been removed.',
     );
   } catch (error) {
-    if (error instanceof Error) {
-      // Provide more specific error messages for common issues
-      if ('code' in error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'ENOENT') {
-          console.error(`Error: File not found: ${inputFile}`);
-        } else if (code === 'EACCES') {
-          console.error(`Error: Permission denied: ${inputFile}`);
-        } else {
-          console.error(`Error: ${error.message}`);
-        }
-      } else {
-        console.error(`Error: ${error.message}`);
-      }
-    } else {
-      console.error(`Error: ${String(error)}`);
-    }
+    console.error(`Error: ${describeFileError(error, inputFile)}`);
     process.exit(1);
   }
 }

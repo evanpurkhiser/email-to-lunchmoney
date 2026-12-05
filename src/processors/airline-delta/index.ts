@@ -1,7 +1,7 @@
 import {convert as htmlToText} from 'html-to-text';
 import type {Email} from 'postal-mime';
 
-import type {EmailProcessor, LunchMoneyMatch, LunchMoneyUpdate} from 'src/types';
+import type {EmailProcessor, LunchMoneyUpdate} from 'src/types';
 
 /**
  * Matches the confirmation number from Delta receipts
@@ -60,16 +60,11 @@ function process(email: Email) {
     Number.parseFloat(totalMatch[1].replaceAll(',', '')) * 100,
   );
 
-  const note = `${origin} → ${destination} (${confirmation})`;
-
-  const match: LunchMoneyMatch = {
-    expectedPayee: 'Delta Air Lines',
-    expectedTotal: totalCents,
-  };
-
-  const updateAction: LunchMoneyUpdate = {type: 'update', match, note};
-
-  return Promise.resolve(updateAction);
+  return Promise.resolve<LunchMoneyUpdate>({
+    type: 'update',
+    match: {expectedPayee: 'Delta Air Lines', expectedTotal: totalCents},
+    note: `${origin} → ${destination} (${confirmation})`,
+  });
 }
 
 function matchEmail(email: Email) {
