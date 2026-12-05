@@ -28,39 +28,49 @@ function findAndForwardEmails() {
     );
   }
 
-  const gmailLabel = GmailApp.getUserLabelByName(label);
+  const labelId = findLabelId(label);
 
-  if (!gmailLabel) {
+  // Gmail labels sit on individual messages, so this lists only the messages
+  // the filter labeled, not the rest of their threads
+  const messageIds = listLabeledMessageIds(labelId);
+
+  if (messageIds.length > 0) {
+    Logger.log(`Found ${messageIds.length} emails to process...`);
+  }
+
+  for (const messageId of messageIds) {
+    forwardMessage(GmailApp.getMessageById(messageId), ingestUrl, ingestToken);
+
+    // Remove label even on failure or error to avoid reprocessing
+    Gmail.Users!.Messages!.modify({removeLabelIds: [labelId]}, 'me', messageId);
+  }
+}
+
+function findLabelId(label: string) {
+  const labels = Gmail.Users!.Labels!.list('me').labels ?? [];
+  const gmailLabel = labels.find(candidate => candidate.name === label);
+
+  if (!gmailLabel?.id) {
     throw new Error(
       `Gmail label "${label}" not found. Please create the label or update the GMAIL_LABEL property.`,
     );
   }
 
-  const threads = gmailLabel.getThreads();
-
-  if (threads.length > 0) {
-    Logger.log(`Found ${threads.length} threads to process...`);
-  }
-
-  for (const thread of threads) {
-    forwardThread(thread, gmailLabel, ingestUrl, ingestToken);
-  }
+  return gmailLabel.id;
 }
 
-function forwardThread(
-  thread: GoogleAppsScript.Gmail.GmailThread,
-  gmailLabel: GoogleAppsScript.Gmail.GmailLabel,
-  ingestUrl: string,
-  ingestToken: string,
-) {
-  // A thread can hold several receipts, such as two rides between runs.
-  // The Worker skips messages it has already received.
-  for (const message of thread.getMessages()) {
-    forwardMessage(message, ingestUrl, ingestToken);
-  }
+function listLabeledMessageIds(labelId: string) {
+  const messageIds: string[] = [];
+  let pageToken: string | undefined;
 
-  // Remove label even on failure or error to avoid reprocessing
-  thread.removeLabel(gmailLabel);
+  do {
+    const page = Gmail.Users!.Messages!.list('me', {labelIds: [labelId], pageToken});
+    const messages = page.messages ?? [];
+    messageIds.push(...messages.map(message => message.id!));
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+
+  return messageIds;
 }
 
 function forwardMessage(
