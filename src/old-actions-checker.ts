@@ -1,7 +1,6 @@
 import {subDays} from 'date-fns';
 import {escapeMarkdown as e} from 'telegram-escape';
 
-import {runForIds} from './d1';
 import {sendTelegramMessage} from './telegram';
 import type {LunchMoneyAction, LunchMoneyActionRow} from './types';
 
@@ -90,15 +89,16 @@ export async function checkOldActionEntries(env: Env): Promise<void> {
   // Mark all these actions as notified
   const actionIds = oldActions.map(action => action.id);
   if (actionIds.length > 0) {
-    await runForIds(
-      env,
-      actionIds,
-      placeholders => `
+    // One JSON parameter for all ids: D1 binds at most 100 parameters per query
+    await env.DB.prepare(
+      `
       UPDATE lunchmoney_actions
       SET old_entry_notified = TRUE
-      WHERE id IN (${placeholders})
+      WHERE id IN (SELECT value FROM json_each(?))
     `,
-    );
+    )
+      .bind(JSON.stringify(actionIds))
+      .run();
     console.log(`Marked ${actionIds.length} actions as notified`);
   }
 }
