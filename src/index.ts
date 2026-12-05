@@ -52,27 +52,26 @@ async function processEmail(email: Email, env: Env) {
     console.error(`No processor matching email from: ${email.from?.address}`);
   }
 
+  let failed = false;
+
   const results = processors.map(async processor => {
     try {
       const action = await processor.process(email, env);
       if (action !== null) {
         await recordAction(action, processor.identifier, env);
       }
-
-      return true;
     } catch (error) {
+      failed = true;
       captureException(error);
       console.error('Failed to process email', {
         processor: processor.identifier,
         error: getErrorDetails(error),
       });
-
-      return false;
     }
   });
 
-  const succeeded = await Promise.all(results);
-  return succeeded.every(Boolean);
+  await Promise.all(results);
+  return !failed;
 }
 
 /**
