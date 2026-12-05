@@ -68,11 +68,32 @@ async function processEmail(email: Email, env: Env) {
 }
 
 /**
+ * Records an email's Message-ID, returning false if it was already recorded
+ */
+async function recordReceivedEmail(messageId: string, env: Env) {
+  const result = await env.DB.prepare(
+    'INSERT INTO received_emails (message_id) VALUES (?) ON CONFLICT DO NOTHING',
+  )
+    .bind(messageId)
+    .run();
+
+  return result.meta.changes > 0;
+}
+
+/**
  * Process a base64-encoded raw email
  */
 async function processRawEmail(base64Content: string, env: Env) {
   const decodedRaw = atob(base64Content);
   const email = await PostalMime.parse(decodedRaw);
+
+  // The Apps Script forwards every message of a thread each time a new one
+  // arrives, so earlier messages come in again.
+  if (email.messageId && !(await recordReceivedEmail(email.messageId, env))) {
+    console.log(`Skipping already received email: ${email.messageId}`);
+    return;
+  }
+
   await processEmail(email, env);
 }
 

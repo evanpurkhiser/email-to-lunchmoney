@@ -95,6 +95,34 @@ describe('/ingest Endpoint', () => {
     expect(results).toHaveLength(1);
     expect(results[0].action).toEqual(JSON.stringify(exampleAction));
   });
+
+  async function ingest(rawEmail: string) {
+    const request = new Request('http://localhost/ingest', {
+      method: 'POST',
+      headers: {Authorization: `Bearer ${env.INGEST_TOKEN}`},
+      body: btoa(rawEmail),
+    });
+
+    const response = await SELF.fetch(request);
+    expect(response.status).toBe(202);
+  }
+
+  it('processes an email once when its Message-ID is sent again', async () => {
+    const emailWithId = `Message-ID: <receipt-1@example.com>\r\n${fixtureEmail}`;
+    await ingest(emailWithId);
+    await ingest(emailWithId);
+
+    const {results} = await env.DB.prepare('SELECT * FROM lunchmoney_actions').all();
+    expect(results).toHaveLength(1);
+  });
+
+  it('processes an email without a Message-ID each time it is sent', async () => {
+    await ingest(fixtureEmail);
+    await ingest(fixtureEmail);
+
+    const {results} = await env.DB.prepare('SELECT * FROM lunchmoney_actions').all();
+    expect(results).toHaveLength(2);
+  });
 });
 
 describe('/process Endpoint', () => {

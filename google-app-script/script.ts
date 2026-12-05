@@ -54,6 +54,7 @@ function forwardThread(
   ingestToken: string,
 ) {
   // A thread can hold several receipts, such as a ride and its later tip.
+  // The Worker skips messages it has already received.
   for (const message of thread.getMessages()) {
     forwardMessage(message, ingestUrl, ingestToken);
   }
