@@ -1,8 +1,10 @@
-import {addDays, differenceInMinutes, format, isBefore, parse} from 'date-fns';
+import {parse} from 'date-fns';
 import {convert as htmlToText} from 'html-to-text';
 import type {Email} from 'postal-mime';
 
 import type {EmailProcessor, LunchMoneyMatch, LunchMoneyUpdate} from 'src/types';
+
+import {describeRideWindow} from '../ride-window';
 
 /**
  * Matches the restaurant name from the receipt greeting line
@@ -31,6 +33,22 @@ const UBER_EATS_DELIVERY_REGEX = /(\d{1,2}:\d{2}\s*(?:AM|PM)) - Delivery\s*(.+)/
  */
 const UBER_EATS_PAYMENT_REGEX = /•{4}\d+\$(\d+(?:,\d{3})*\.\d{2})/g;
 
+function describeOrder(emailText: string, restaurant: string) {
+  const pickupMatch = emailText.match(UBER_EATS_PICKUP_REGEX);
+  const deliveryMatch = emailText.match(UBER_EATS_DELIVERY_REGEX);
+
+  if (pickupMatch === null || deliveryMatch === null) {
+    return restaurant;
+  }
+
+  const start = parse(pickupMatch[1], 'h:mm a', new Date());
+  const end = parse(deliveryMatch[1], 'h:mm a', new Date());
+  const deliveryWindow = describeRideWindow(start, end);
+  const deliveryAddress = deliveryMatch[2].trim();
+
+  return `${restaurant} → ${deliveryAddress} ${deliveryWindow}`;
+}
+
 function process(email: Email) {
   const emailText = htmlToText(email.html!);
 
@@ -41,26 +59,7 @@ function process(email: Email) {
   }
 
   const restaurant = restaurantMatch[1].trim();
-
-  const pickupMatch = emailText.match(UBER_EATS_PICKUP_REGEX);
-  const deliveryMatch = emailText.match(UBER_EATS_DELIVERY_REGEX);
-
-  let note = restaurant;
-
-  if (pickupMatch !== null && deliveryMatch !== null) {
-    const start = parse(pickupMatch[1], 'h:mm a', new Date());
-    let end = parse(deliveryMatch[1], 'h:mm a', new Date());
-
-    if (isBefore(end, start)) {
-      end = addDays(end, 1);
-    }
-
-    const formattedStart = format(start, 'HH:mm');
-    const duration = differenceInMinutes(end, start);
-    const deliveryAddress = deliveryMatch[2].trim();
-
-    note = `${restaurant} → ${deliveryAddress} [${formattedStart}, ${duration}m]`;
-  }
+  const note = describeOrder(emailText, restaurant);
 
   const paymentMatches = [...emailText.matchAll(UBER_EATS_PAYMENT_REGEX)];
 
