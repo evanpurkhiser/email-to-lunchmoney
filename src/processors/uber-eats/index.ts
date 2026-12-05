@@ -65,10 +65,11 @@ function process(email: Email) {
   const paymentMatches = [...emailText.matchAll(UBER_EATS_PAYMENT_REGEX)];
 
   if (paymentMatches.length > 0) {
-    const actions = paymentMatches.map((paymentMatch, index) => {
-      const amount = paymentMatch[1].replaceAll(',', '');
-      const costInCents = Math.round(Number(amount) * 100);
+    const paymentsInCents = paymentMatches.map(paymentMatch =>
+      Math.round(Number(paymentMatch[1].replaceAll(',', '')) * 100),
+    );
 
+    const actions = paymentsInCents.map((costInCents, index) => {
       // A later payment beyond the first is a tip added after delivery,
       // charged separately from the order. Some tip charges post under
       // the payee "Uber", so tips match either name.
@@ -80,11 +81,21 @@ function process(email: Email) {
         expectedTotal: costInCents,
       };
 
+      // A tip posted under "Uber" gets filed like a ride, so it takes its
+      // order's category instead.
       const updateAction: LunchMoneyUpdate = {
         type: 'update',
         match,
         note: isTip ? `Tip: ${note}` : note,
         payee: 'Uber Eats',
+        ...(isTip
+          ? {
+              categoryFrom: {
+                expectedPayee: 'Uber Eats',
+                expectedTotal: paymentsInCents[0],
+              },
+            }
+          : {}),
       };
 
       return updateAction;

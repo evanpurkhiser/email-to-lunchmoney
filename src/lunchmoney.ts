@@ -1,8 +1,12 @@
-import {format, subDays} from 'date-fns';
+import {addDays, format, subDays} from 'date-fns';
 
-import type {LunchMoneyAction, LunchMoneyActionRow} from './types';
+import type {LunchMoneyAction, LunchMoneyActionRow, LunchMoneyMatch} from './types';
 
 const LOOKBACK_DAYS = 180;
+
+// Days either side of a transaction to look for the one it copies a
+// category from, such as an Uber Eats tip's order
+const CATEGORY_LOOKUP_DAYS = 14;
 
 async function lunchMoneyApi(env: Env, endpoint: string, options: RequestInit = {}) {
   const url = `https://dev.lunchmoney.app/v1${endpoint}`;
@@ -25,6 +29,30 @@ async function lunchMoneyApi(env: Env, endpoint: string, options: RequestInit = 
 
 function hasNote(note: string | null) {
   return note !== null && note !== '';
+}
+
+function isMatch(match: LunchMoneyMatch, txn: any) {
+  return (
+    [match.expectedPayee, ...(match.alternatePayees ?? [])].includes(txn.payee) &&
+    txn.amount === (match.expectedTotal / 100).toFixed(4)
+  );
+}
+
+// The category of the transaction a match finds near a date, reviewed or
+// not, or undefined until that transaction imports
+async function categoryNear(env: Env, match: LunchMoneyMatch, date: string) {
+  const near = new Date(date);
+
+  const params = new URLSearchParams({
+    start_date: format(subDays(near, CATEGORY_LOOKUP_DAYS), 'yyyy-MM-dd'),
+    end_date: format(addDays(near, CATEGORY_LOOKUP_DAYS), 'yyyy-MM-dd'),
+    pending: 'true',
+  });
+
+  const txnsResp = await lunchMoneyApi(env, `/transactions?${params}`);
+  const source = txnsResp.transactions.find((txn: any) => isMatch(match, txn));
+
+  return source?.category_id as number | null | undefined;
 }
 
 export async function processActions(env: Env) {
@@ -75,10 +103,7 @@ export async function processActions(env: Env) {
         (txn: any) =>
           !assignedTransactions.includes(txn.id) &&
           !hasNote(txn.notes) &&
-          [action.match.expectedPayee, ...(action.match.alternatePayees ?? [])].includes(
-            txn.payee,
-          ) &&
-          txn.amount === (action.match.expectedTotal / 100).toFixed(4),
+          isMatch(action.match, txn),
       );
 
     // if we can't find the transaction skip it
@@ -97,10 +122,23 @@ export async function processActions(env: Env) {
     // which spits the transaction and sets the note from each split
     try {
       if (action.type === 'update') {
+        const categoryId =
+          action.categoryFrom === undefined
+            ? undefined
+            : await categoryNear(env, action.categoryFrom, matchingTransaction.date);
+
+        if (action.categoryFrom !== undefined && categoryId === undefined) {
+          console.log(
+            `No transaction to copy a category from for action ${actionRow.id}`,
+          );
+          continue;
+        }
+
         const transaction = {
           id: matchingTransaction.id,
           notes: action.note,
           ...(action.payee === undefined ? {} : {payee: action.payee}),
+          ...(typeof categoryId === 'number' ? {category_id: categoryId} : {}),
           status: action.markReviewed ? 'cleared' : 'uncleared',
         };
 

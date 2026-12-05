@@ -77,6 +77,12 @@ export interface LunchMoneyUpdate {
    */
   payee?: string;
   /**
+   * Matches another transaction whose category this transaction takes, such
+   * as the order an Uber Eats tip was added to. The action waits until that
+   * transaction imports.
+   */
+  categoryFrom?: LunchMoneyMatch;
+  /**
    * Should we mark the item as reviewed?
    */
   markReviewed?: boolean;

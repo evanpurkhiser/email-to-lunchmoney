@@ -50,6 +50,7 @@ test('can process tip-added-later (two separate charges)', async () => {
       match: {expectedPayee: 'Uber Eats', alternatePayees: ['Uber'], expectedTotal: 800},
       note: `Tip: ${note}`,
       payee: 'Uber Eats',
+      categoryFrom: {expectedPayee: 'Uber Eats', expectedTotal: 4218},
     },
   ]);
 });

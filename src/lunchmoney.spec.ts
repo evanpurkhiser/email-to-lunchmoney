@@ -516,6 +516,100 @@ describe('processActions', () => {
     expect(remainingActions.results).toHaveLength(0);
   });
 
+  describe('copying the category of another transaction', () => {
+    const tipAction: LunchMoneyAction = {
+      type: 'update',
+      match: {expectedPayee: 'Uber Eats', alternatePayees: ['Uber'], expectedTotal: 800},
+      note: 'Tip: Restaurant → 123 Test Street [19:25, 16m]',
+      payee: 'Uber Eats',
+      categoryFrom: {expectedPayee: 'Uber Eats', expectedTotal: 3000},
+    };
+
+    const tipTransaction = createTestTransaction({
+      id: 321,
+      payee: 'Uber',
+      amount: '8.0000',
+      notes: null,
+      category_id: 456,
+    });
+
+    // The lookup near the tip's date filters on no status, so it finds
+    // reviewed transactions too
+    const nearbyPath = /\/v1\/transactions\?(?!.*status=)/;
+
+    beforeEach(async () => {
+      await env.DB.prepare(
+        'INSERT INTO lunchmoney_actions (source, action) VALUES (?, ?)',
+      )
+        .bind('test', JSON.stringify(tipAction))
+        .run();
+
+      fetchMock
+        .get('https://dev.lunchmoney.app')
+        .intercept({path: transactionsListPath})
+        .reply(200, createMockTransactionsResponse([tipTransaction]));
+    });
+
+    it('copies it from the order, reviewed or not', async () => {
+      const order = createTestTransaction({
+        id: 654,
+        payee: 'Uber Eats',
+        amount: '30.0000',
+        notes: 'Restaurant → Home [19:25, 16m]',
+        category_id: 789,
+        status: 'cleared',
+      });
+
+      fetchMock
+        .get('https://dev.lunchmoney.app')
+        .intercept({path: nearbyPath})
+        .reply(200, createMockTransactionsResponse([tipTransaction, order]));
+
+      fetchMock
+        .get('https://dev.lunchmoney.app')
+        .intercept({
+          path: '/v1/transactions/321',
+          method: 'PUT',
+          body: JSON.stringify({
+            transaction: {
+              id: 321,
+              notes: tipAction.note,
+              payee: 'Uber Eats',
+              category_id: 789,
+              status: 'uncleared',
+            },
+          }),
+        })
+        .reply(200, {success: true});
+
+      await processActions(env);
+
+      const remainingActions = await getAllTransactions();
+      expect(remainingActions.results).toHaveLength(0);
+    });
+
+    it('waits until the order imports', async () => {
+      fetchMock
+        .get('https://dev.lunchmoney.app')
+        .intercept({path: nearbyPath})
+        .reply(200, createMockTransactionsResponse([tipTransaction]));
+
+      fetchMock
+        .get('https://dev.lunchmoney.app')
+        .intercept({path: '/v1/transactions/321', method: 'PUT'})
+        .reply(200, {success: true});
+
+      await processActions(env);
+
+      const remainingActions = await getAllTransactions();
+      expect(remainingActions.results).toHaveLength(1);
+
+      // The lookup ran and the tip was never written
+      const pending = fetchMock.pendingInterceptors();
+      expect(pending.map(interceptor => interceptor.method)).toEqual(['PUT']);
+    });
+  });
+
   it('marks split items as cleared/uncleared based on markReviewed flag', async () => {
     const action: LunchMoneyAction = {
       type: 'split',
