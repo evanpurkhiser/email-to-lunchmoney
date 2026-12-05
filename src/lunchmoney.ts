@@ -1,5 +1,6 @@
 import {format, subDays} from 'date-fns';
 
+import {runForIds} from './d1';
 import type {LunchMoneyAction, LunchMoneyActionRow} from './types';
 
 const LOOKBACK_DAYS = 180;
@@ -159,10 +160,11 @@ export async function processActions(env: Env) {
 
   // Bulk remove processed actions
   if (processedActionIds.length > 0) {
-    const placeholders = processedActionIds.map(() => '?').join(',');
-    await env.DB.prepare(`DELETE FROM lunchmoney_actions WHERE id IN (${placeholders})`)
-      .bind(...processedActionIds)
-      .run();
+    await runForIds(
+      env,
+      processedActionIds,
+      placeholders => `DELETE FROM lunchmoney_actions WHERE id IN (${placeholders})`,
+    );
     console.log(`Removed ${processedActionIds.length} processed actions from database`);
   }
 }

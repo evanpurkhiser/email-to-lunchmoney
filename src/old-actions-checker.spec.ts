@@ -149,6 +149,40 @@ describe('checkOldActionEntries', () => {
     expect(telegram.sendTelegramMessage).not.toHaveBeenCalled();
   });
 
+  it('should fit a large backlog in one message and mark every entry', async () => {
+    const threeWeeksAgo = subDays(new Date(), 21).toISOString();
+    const note = 'Long item description '.repeat(10);
+    const action = JSON.stringify({
+      type: 'update',
+      match: {expectedPayee: 'Test', expectedTotal: 1000},
+      note,
+    });
+
+    // More entries than one Telegram message holds or one D1 query binds
+    const backlog = 150;
+
+    const insert = env.DB.prepare(
+      'INSERT INTO lunchmoney_actions (source, action, date_created) VALUES (?, ?, ?)',
+    );
+    const inserts = Array.from({length: backlog}, () =>
+      insert.bind('test-source', action, threeWeeksAgo),
+    );
+
+    await env.DB.batch(inserts);
+
+    await checkOldActionEntries(env);
+
+    expect(telegram.sendTelegramMessage).toHaveBeenCalledOnce();
+    const message = vi.mocked(telegram.sendTelegramMessage).mock.calls[0][1];
+    expect(message.length).toBeLessThanOrEqual(4096);
+    expect(message).toMatch(/and \d+ more/);
+
+    const {results} = await env.DB.prepare(
+      'SELECT count(*) AS unmarked FROM lunchmoney_actions WHERE NOT old_entry_notified',
+    ).all();
+    expect(results[0]).toEqual({unmarked: 0});
+  });
+
   it('should escape special markdown characters in source, payee, and note', async () => {
     const threeWeeksAgo = subDays(new Date(), 21);
     await env.DB.prepare(

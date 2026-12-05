@@ -87,6 +87,51 @@ describe('processActions', () => {
     expect(remainingActions.results).toHaveLength(0);
   });
 
+  it('removes more processed actions than one D1 query binds', async () => {
+    // D1 binds at most 100 parameters per query
+    const count = 101;
+
+    const actions = Array.from({length: count}, (_, index) => ({
+      type: 'update',
+      match: {expectedPayee: 'Store', expectedTotal: 100 + index},
+      note: `Purchase ${index}`,
+    }));
+
+    const insert = env.DB.prepare(
+      'INSERT INTO lunchmoney_actions (source, action) VALUES (?, ?)',
+    );
+    const inserts = actions.map(action => insert.bind('test', JSON.stringify(action)));
+
+    await env.DB.batch(inserts);
+
+    const mockTransactions = actions.map((action, index) => {
+      const dollars = action.match.expectedTotal / 100;
+
+      return createTestTransaction({
+        id: 1000 + index,
+        payee: 'Store',
+        amount: dollars.toFixed(4),
+        notes: null,
+      });
+    });
+
+    fetchMock
+      .get('https://dev.lunchmoney.app')
+      .intercept({path: transactionsListPath})
+      .reply(200, createMockTransactionsResponse(mockTransactions));
+
+    fetchMock
+      .get('https://dev.lunchmoney.app')
+      .intercept({path: /\/v1\/transactions\/\d+$/, method: 'PUT'})
+      .reply(200, {success: true})
+      .times(count);
+
+    await processActions(env);
+
+    const remainingActions = await getAllTransactions();
+    expect(remainingActions.results).toHaveLength(0);
+  });
+
   it('processes a single split action successfully', async () => {
     // Insert a test split action into the database
     const action: LunchMoneyAction = {
