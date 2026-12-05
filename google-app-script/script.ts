@@ -39,7 +39,7 @@ function findAndForwardEmails() {
   const threads = gmailLabel.getThreads();
 
   if (threads.length > 0) {
-    Logger.log(`Found ${threads.length} emails to process...`);
+    Logger.log(`Found ${threads.length} threads to process...`);
   }
 
   for (const thread of threads) {
@@ -53,11 +53,23 @@ function forwardThread(
   ingestUrl: string,
   ingestToken: string,
 ) {
-  const messages = thread.getMessages();
-  const lastMessage = messages[messages.length - 1];
+  // A thread can hold several receipts, such as two rides between runs.
+  // The Worker skips messages it has already received.
+  for (const message of thread.getMessages()) {
+    forwardMessage(message, ingestUrl, ingestToken);
+  }
 
-  const subject = lastMessage.getSubject();
-  const rawBody = lastMessage.getRawContent();
+  // Remove label even on failure or error to avoid reprocessing
+  thread.removeLabel(gmailLabel);
+}
+
+function forwardMessage(
+  message: GoogleAppsScript.Gmail.GmailMessage,
+  ingestUrl: string,
+  ingestToken: string,
+) {
+  const subject = message.getSubject();
+  const rawBody = message.getRawContent();
 
   // Base64 encode the raw email content to prevent line wrapping issues that
   // could corrupt MIME structure and attachments during transmission
@@ -78,18 +90,13 @@ function forwardThread(
 
     if (statusCode === 202) {
       Logger.log(`Successfully sent email: ${subject}`);
-      thread.removeLabel(gmailLabel);
     } else {
       const responseBody = response.getContentText();
       Logger.log(
         `Failed to send email "${subject}". Status: ${statusCode}, Response: ${responseBody}`,
       );
-      // Remove label even on failure to avoid reprocessing (per design decision)
-      thread.removeLabel(gmailLabel);
     }
   } catch (error) {
     Logger.log(`Error sending email "${subject}": ${error}`);
-    // Remove label even on error to avoid reprocessing
-    thread.removeLabel(gmailLabel);
   }
 }

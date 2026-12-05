@@ -33,6 +33,9 @@ function recordAction(action: LunchMoneyAction, source: string, env: Env) {
     .run();
 }
 
+/**
+ * Processes an email, returning false if any matching processor failed
+ */
 async function processEmail(email: Email, env: Env) {
   console.log(`Processing email from: ${email.from?.address}`);
 
@@ -49,6 +52,8 @@ async function processEmail(email: Email, env: Env) {
     console.error(`No processor matching email from: ${email.from?.address}`);
   }
 
+  let failed = false;
+
   const results = processors.map(async processor => {
     try {
       const action = await processor.process(email, env);
@@ -56,6 +61,7 @@ async function processEmail(email: Email, env: Env) {
         await recordAction(action, processor.identifier, env);
       }
     } catch (error) {
+      failed = true;
       captureException(error);
       console.error('Failed to process email', {
         processor: processor.identifier,
@@ -65,6 +71,29 @@ async function processEmail(email: Email, env: Env) {
   });
 
   await Promise.all(results);
+  return !failed;
+}
+
+/**
+ * Records an email's Message-ID, returning false if it was already recorded
+ */
+async function recordReceivedEmail(messageId: string, env: Env) {
+  const result = await env.DB.prepare(
+    'INSERT INTO received_emails (message_id) VALUES (?) ON CONFLICT DO NOTHING',
+  )
+    .bind(messageId)
+    .run();
+
+  return result.meta.changes > 0;
+}
+
+/**
+ * Forgets an email's Message-ID, so a later resend processes it again
+ */
+function forgetReceivedEmail(messageId: string, env: Env) {
+  return env.DB.prepare('DELETE FROM received_emails WHERE message_id = ?')
+    .bind(messageId)
+    .run();
 }
 
 /**
@@ -73,7 +102,20 @@ async function processEmail(email: Email, env: Env) {
 async function processRawEmail(base64Content: string, env: Env) {
   const decodedRaw = atob(base64Content);
   const email = await PostalMime.parse(decodedRaw);
-  await processEmail(email, env);
+
+  // The Apps Script forwards every message of a thread each time a new one
+  // arrives, so earlier messages come in again.
+  if (email.messageId && !(await recordReceivedEmail(email.messageId, env))) {
+    console.log(`Skipping already received email: ${email.messageId}`);
+    return;
+  }
+
+  const processed = await processEmail(email, env);
+
+  // A failed email stays retryable by relabeling its thread
+  if (!processed && email.messageId) {
+    await forgetReceivedEmail(email.messageId, env);
+  }
 }
 
 // Create Hono app with Env types
