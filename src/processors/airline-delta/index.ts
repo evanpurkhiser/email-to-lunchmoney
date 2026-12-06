@@ -8,6 +8,7 @@ import type {EmailProcessor, LunchMoneyUpdate} from 'src/types';
  * The confirmation appears after "Confirmation Number" with possible URL/whitespace between
  */
 const CONFIRMATION_REGEX = /Confirmation Number[\s\S]*?([A-Z0-9]{6})/;
+
 /**
  * Matches departure and arrival airport codes
  * Delta format shows city names with airport codes like:
