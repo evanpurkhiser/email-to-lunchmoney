@@ -1,8 +1,12 @@
-import {format, subDays} from 'date-fns';
+import {addDays, format, subDays} from 'date-fns';
 
-import type {LunchMoneyAction, LunchMoneyActionRow} from './types';
+import type {LunchMoneyAction, LunchMoneyActionRow, LunchMoneyMatch} from './types';
 
 const LOOKBACK_DAYS = 180;
+
+// Days either side of a transaction to look for the one it copies a
+// category from, such as an Uber Eats tip's order
+const CATEGORY_LOOKUP_DAYS = 14;
 
 async function lunchMoneyApi(env: Env, endpoint: string, options: RequestInit = {}) {
   const url = `https://dev.lunchmoney.app/v1${endpoint}`;
@@ -29,19 +33,62 @@ function hasNote(note: string | null) {
 
 interface PendingTransaction {
   id: number;
+  date: string;
   notes: string | null;
   payee: string;
   amount: string;
   category_id?: number | null;
 }
 
-function actionPayload(action: LunchMoneyAction, transaction: PendingTransaction) {
+function isMatch(match: LunchMoneyMatch, transaction: PendingTransaction) {
+  const expectedDollars = match.expectedTotal / 100;
+
+  return (
+    [match.expectedPayee, ...(match.alternatePayees ?? [])].includes(transaction.payee) &&
+    transaction.amount === expectedDollars.toFixed(4)
+  );
+}
+
+// The category an update copies from another transaction near its date,
+// reviewed or not: undefined when it copies none, null until that
+// transaction imports
+async function copiedCategory(
+  env: Env,
+  action: LunchMoneyAction,
+  transaction: PendingTransaction,
+) {
+  if (action.type !== 'update' || action.categoryFrom === undefined) {
+    return;
+  }
+
+  const source = action.categoryFrom;
+  const near = new Date(transaction.date);
+
+  const params = new URLSearchParams({
+    start_date: format(subDays(near, CATEGORY_LOOKUP_DAYS), 'yyyy-MM-dd'),
+    end_date: format(addDays(near, CATEGORY_LOOKUP_DAYS), 'yyyy-MM-dd'),
+    pending: 'true',
+  });
+
+  const response = await lunchMoneyApi(env, `/transactions?${params}`);
+  const nearby: PendingTransaction[] = response.transactions;
+  const found = nearby.find(txn => isMatch(source, txn));
+
+  return found === undefined ? null : (found.category_id ?? undefined);
+}
+
+function actionPayload(
+  action: LunchMoneyAction,
+  transaction: PendingTransaction,
+  categoryId?: number,
+) {
   if (action.type === 'update') {
     return {
       transaction: {
         id: transaction.id,
         notes: action.note,
         ...(action.payee === undefined ? {} : {payee: action.payee}),
+        ...(categoryId === undefined ? {} : {category_id: categoryId}),
         status: action.markReviewed ? 'cleared' : 'uncleared',
       },
     };
@@ -91,8 +138,6 @@ async function applyActions(env: Env, actions: readonly LunchMoneyActionRow[]) {
 
   for (const actionRow of actions) {
     const action: LunchMoneyAction = JSON.parse(actionRow.action);
-    const expectedDollars = action.match.expectedTotal / 100;
-    const expectedAmount = expectedDollars.toFixed(4);
 
     // Find matching transaction by payee name. Look for newest transactions
     // first, since we're processing actions in order of newest to oldest
@@ -102,8 +147,7 @@ async function applyActions(env: Env, actions: readonly LunchMoneyActionRow[]) {
         txn =>
           !assignedTransactions.includes(txn.id) &&
           !hasNote(txn.notes) &&
-          txn.payee === action.match.expectedPayee &&
-          txn.amount === expectedAmount,
+          isMatch(action.match, txn),
       );
 
     // if we can't find the transaction skip it
@@ -118,7 +162,14 @@ async function applyActions(env: Env, actions: readonly LunchMoneyActionRow[]) {
     });
 
     try {
-      const payload = actionPayload(action, matchingTransaction);
+      const categoryId = await copiedCategory(env, action, matchingTransaction);
+
+      if (categoryId === null) {
+        console.log(`No transaction to copy a category from for action ${actionRow.id}`);
+        continue;
+      }
+
+      const payload = actionPayload(action, matchingTransaction, categoryId);
       if (payload) {
         await lunchMoneyApi(env, `/transactions/${matchingTransaction.id}`, {
           method: 'PUT',
