@@ -28,36 +28,58 @@ function findAndForwardEmails() {
     );
   }
 
-  const gmailLabel = GmailApp.getUserLabelByName(label);
+  const labelId = findLabelId(label);
 
-  if (!gmailLabel) {
+  // Gmail labels sit on individual messages, so this lists only the messages
+  // the filter labeled, not the rest of their threads
+  const messageIds = listLabeledMessageIds(labelId);
+
+  if (messageIds.length > 0) {
+    Logger.log(`Found ${messageIds.length} emails to process...`);
+  }
+
+  for (const messageId of messageIds) {
+    forwardMessage(GmailApp.getMessageById(messageId), ingestUrl, ingestToken);
+
+    // Remove label even on failure or error to avoid reprocessing
+    Gmail.Users!.Messages!.modify({removeLabelIds: [labelId]}, 'me', messageId);
+  }
+}
+
+function findLabelId(label: string) {
+  const labels = Gmail.Users!.Labels!.list('me').labels ?? [];
+  const gmailLabel = labels.find(candidate => candidate.name === label);
+
+  if (!gmailLabel?.id) {
     throw new Error(
       `Gmail label "${label}" not found. Please create the label or update the GMAIL_LABEL property.`,
     );
   }
 
-  const threads = gmailLabel.getThreads();
-
-  if (threads.length > 0) {
-    Logger.log(`Found ${threads.length} emails to process...`);
-  }
-
-  for (const thread of threads) {
-    forwardThread(thread, gmailLabel, ingestUrl, ingestToken);
-  }
+  return gmailLabel.id;
 }
 
-function forwardThread(
-  thread: GoogleAppsScript.Gmail.GmailThread,
-  gmailLabel: GoogleAppsScript.Gmail.GmailLabel,
+function listLabeledMessageIds(labelId: string) {
+  const messageIds: string[] = [];
+  let pageToken: string | undefined;
+
+  do {
+    const page = Gmail.Users!.Messages!.list('me', {labelIds: [labelId], pageToken});
+    const messages = page.messages ?? [];
+    messageIds.push(...messages.map(message => message.id!));
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+
+  return messageIds;
+}
+
+function forwardMessage(
+  message: GoogleAppsScript.Gmail.GmailMessage,
   ingestUrl: string,
   ingestToken: string,
 ) {
-  const messages = thread.getMessages();
-  const lastMessage = messages[messages.length - 1];
-
-  const subject = lastMessage.getSubject();
-  const rawBody = lastMessage.getRawContent();
+  const subject = message.getSubject();
+  const rawBody = message.getRawContent();
 
   // Base64 encode the raw email content to prevent line wrapping issues that
   // could corrupt MIME structure and attachments during transmission
@@ -78,18 +100,13 @@ function forwardThread(
 
     if (statusCode === 202) {
       Logger.log(`Successfully sent email: ${subject}`);
-      thread.removeLabel(gmailLabel);
     } else {
       const responseBody = response.getContentText();
       Logger.log(
         `Failed to send email "${subject}". Status: ${statusCode}, Response: ${responseBody}`,
       );
-      // Remove label even on failure to avoid reprocessing (per design decision)
-      thread.removeLabel(gmailLabel);
     }
   } catch (error) {
     Logger.log(`Error sending email "${subject}": ${error}`);
-    // Remove label even on error to avoid reprocessing
-    thread.removeLabel(gmailLabel);
   }
 }
