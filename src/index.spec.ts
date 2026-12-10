@@ -1,4 +1,5 @@
-import {env, SELF} from 'cloudflare:test';
+import {SELF} from 'cloudflare:test';
+import {env} from 'cloudflare:workers';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 import fixtureEmail from './fixtures/example.eml?raw';

@@ -16,14 +16,10 @@
     "strict": true,
     "skipLibCheck": true,
     "baseUrl": "./",
-    "types": [
-      "./src/types.d.ts",
-      "./worker-configuration.d.ts",
-      "@cloudflare/vitest-pool-workers"
-    ],
+    "types": ["./src/types.d.ts", "@cloudflare/vitest-plugin/types"],
     "paths": {
       "src/*": ["src/*"]
     }
   },
-  "include": ["worker-configuration.d.ts", "src/**/*.ts", "test/env.d.ts"]
+  "include": [".cloudflare/types/index.d.ts", "src/**/*.ts"]
 }

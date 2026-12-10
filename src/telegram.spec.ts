@@ -1,14 +1,10 @@
-import {env, fetchMock} from 'cloudflare:test';
-import {afterEach, beforeAll, describe, it} from 'vitest';
+import {env} from 'cloudflare:workers';
+import {http, HttpResponse} from 'msw';
+import {describe, expect, it, vi} from 'vitest';
+
+import {network} from '../test/network';
 
 import {sendTelegramMessage} from './telegram';
-
-beforeAll(() => {
-  fetchMock.activate();
-  fetchMock.disableNetConnect();
-});
-
-afterEach(() => fetchMock.assertNoPendingInterceptors());
 
 describe('sendTelegramMessage', () => {
   it('should send a message to Telegram API successfully', async () => {
@@ -17,15 +13,15 @@ describe('sendTelegramMessage', () => {
 
     const message = 'Test message with *markdown*';
 
-    fetchMock
-      .get('https://api.telegram.org')
-      .intercept({
-        path: '/bottest_token_123/sendMessage',
-        method: 'POST',
-      })
-      .reply(200, {ok: true, result: {message_id: 123}});
+    const sendMessage = vi.fn(() =>
+      HttpResponse.json({ok: true, result: {message_id: 123}}),
+    );
+    network.use(
+      http.post('https://api.telegram.org/bottest_token_123/sendMessage', sendMessage),
+    );
 
     await sendTelegramMessage(env, message);
+    expect(sendMessage).toHaveBeenCalledOnce();
   });
 
   it('should skip sending when credentials are not configured', async () => {
@@ -43,14 +39,17 @@ describe('sendTelegramMessage', () => {
 
     const message = 'Test message';
 
-    fetchMock
-      .get('https://api.telegram.org')
-      .intercept({
-        path: '/bottest_token/sendMessage',
-        method: 'POST',
-      })
-      .reply(400, {ok: false, error_code: 400, description: 'Bad Request'});
+    const sendMessage = vi.fn(() =>
+      HttpResponse.json(
+        {ok: false, error_code: 400, description: 'Bad Request'},
+        {status: 400},
+      ),
+    );
+    network.use(
+      http.post('https://api.telegram.org/bottest_token/sendMessage', sendMessage),
+    );
 
     await sendTelegramMessage(env, message);
+    expect(sendMessage).toHaveBeenCalledOnce();
   });
 });

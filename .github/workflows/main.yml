@@ -31,20 +31,15 @@ jobs:
         with:
           cache: false
       - run: pnpm install --frozen-lockfile
-      - name: Configure wrangler
-        run: |
-          sed -i "s/YOUR_DATABASE_ID_HERE/${VARS_DATABASE_ID}/" wrangler.jsonc
-          sed -i "s/youremail@gmail.com/${VARS_ACCEPTED_EMAIL}/" wrangler.jsonc
-        env:
-          VARS_DATABASE_ID: ${{ vars.DATABASE_ID }}
-          VARS_ACCEPTED_EMAIL: ${{ vars.ACCEPTED_EMAIL }}
       - name: Apply D1 migrations
-        uses: cloudflare/wrangler-action@v3.15.0
-        with:
-          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          command: d1 migrations apply email-to-lunchmoney --remote
-      - uses: cloudflare/wrangler-action@v3.15.0
-        with:
-          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec cf d1 migrations apply "$DATABASE_ID"
+        env:
+          DATABASE_ID: ${{ vars.DATABASE_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Deploy Worker
+        run: pnpm run deploy
+        env:
+          DATABASE_ID: ${{ vars.DATABASE_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

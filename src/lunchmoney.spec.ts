@@ -1,5 +1,8 @@
-import {env, fetchMock} from 'cloudflare:test';
-import {afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {env} from 'cloudflare:workers';
+import {http, HttpResponse} from 'msw';
+import {beforeEach, describe, expect, it} from 'vitest';
+
+import {network} from '../test/network';
 
 import {
   createMockTransactionsResponse,
@@ -8,13 +11,33 @@ import {
 import {processActions} from './lunchmoney';
 import type {LunchMoneyAction, LunchMoneyActionRow} from './types';
 
-beforeAll(() => {
-  fetchMock.activate();
-  fetchMock.disableNetConnect();
-});
+function mockTransactionList(
+  transactions: Parameters<typeof createMockTransactionsResponse>[0],
+) {
+  const handler = http.get(
+    'https://dev.lunchmoney.app/v1/transactions',
+    () => HttpResponse.json(createMockTransactionsResponse(transactions)),
+    {once: true},
+  );
 
-// Ensure we matched every mock we defined
-afterEach(() => fetchMock.assertNoPendingInterceptors);
+  network.use(handler);
+}
+
+function mockTransactionUpdate(id: number, expectedBody?: string) {
+  const handler = http.put(
+    `https://dev.lunchmoney.app/v1/transactions/${id}`,
+    async ({request}) => {
+      if (expectedBody !== undefined) {
+        expect(await request.text()).toBe(expectedBody);
+      }
+
+      return HttpResponse.json({success: true});
+    },
+    {once: true},
+  );
+
+  network.use(handler);
+}
 
 function getAllTransactions() {
   return env.DB.prepare('SELECT * FROM lunchmoney_actions').all<LunchMoneyActionRow>();
@@ -26,13 +49,10 @@ describe('processActions', () => {
     await env.DB.prepare('DELETE FROM lunchmoney_actions').run();
   });
 
-  const transactionsListPath = /\/v1\/transactions\?.*/;
-
   it('processes no actions when database is empty', async () => {
     await processActions(env);
 
-    // No mocked lunchmonye request, undici fetchMock will error if it does
-    // attempt to call the lunchmoney API.
+    // Any unhandled outbound request fails the test.
   });
 
   it('processes a single update action successfully', async () => {
@@ -61,24 +81,13 @@ describe('processActions', () => {
       }),
     ];
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: transactionsListPath})
-      .reply(200, createMockTransactionsResponse(mockTransactions))
-      .times(1);
+    mockTransactionList(mockTransactions);
 
     const expectedUpdateBody = JSON.stringify({
       transaction: {id: 123, notes: action.note, status: 'uncleared'},
     });
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({
-        path: '/v1/transactions/123',
-        method: 'PUT',
-        body: expectedUpdateBody,
-      })
-      .reply(200, {success: true});
+    mockTransactionUpdate(123, expectedUpdateBody);
 
     await processActions(env);
 
@@ -116,12 +125,7 @@ describe('processActions', () => {
       }),
     ];
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({
-        path: transactionsListPath,
-      })
-      .reply(200, createMockTransactionsResponse(mockTransactions));
+    mockTransactionList(mockTransactions);
 
     const expectedUpdateBody = JSON.stringify({
       split: [
@@ -130,14 +134,7 @@ describe('processActions', () => {
       ],
     });
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({
-        path: '/v1/transactions/789',
-        method: 'PUT',
-        body: expectedUpdateBody,
-      })
-      .reply(200, {success: true});
+    mockTransactionUpdate(789, expectedUpdateBody);
 
     await processActions(env);
 
@@ -170,10 +167,7 @@ describe('processActions', () => {
       }),
     ];
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: transactionsListPath})
-      .reply(200, createMockTransactionsResponse(mockTransactions));
+    mockTransactionList(mockTransactions);
 
     await processActions(env);
 
@@ -231,20 +225,11 @@ describe('processActions', () => {
       }),
     ];
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: transactionsListPath})
-      .reply(200, createMockTransactionsResponse(mockTransactions));
+    mockTransactionList(mockTransactions);
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: '/v1/transactions/111', method: 'PUT'})
-      .reply(200, {success: true});
+    mockTransactionUpdate(111);
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: '/v1/transactions/333', method: 'PUT'})
-      .reply(200, {success: true});
+    mockTransactionUpdate(333);
 
     await processActions(env);
 
@@ -281,10 +266,7 @@ describe('processActions', () => {
       }),
     ];
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: transactionsListPath})
-      .reply(200, createMockTransactionsResponse(mockTransactions));
+    mockTransactionList(mockTransactions);
 
     await processActions(env);
 
@@ -326,15 +308,9 @@ describe('processActions', () => {
       }),
     ];
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: transactionsListPath})
-      .reply(200, createMockTransactionsResponse(mockTransactions));
+    mockTransactionList(mockTransactions);
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: '/v1/transactions/777', method: 'PUT'})
-      .reply(200, {success: true});
+    mockTransactionUpdate(777);
 
     await processActions(env);
 
@@ -378,10 +354,7 @@ describe('processActions', () => {
       }),
     ];
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: transactionsListPath})
-      .reply(200, createMockTransactionsResponse(mockTransactions));
+    mockTransactionList(mockTransactions);
 
     const expectedUpdateBody = JSON.stringify({
       transaction: {
@@ -391,14 +364,7 @@ describe('processActions', () => {
       },
     });
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({
-        path: '/v1/transactions/123',
-        method: 'PUT',
-        body: expectedUpdateBody,
-      })
-      .reply(200, {success: true});
+    mockTransactionUpdate(123, expectedUpdateBody);
 
     await processActions(env);
 
@@ -432,10 +398,7 @@ describe('processActions', () => {
       }),
     ];
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: transactionsListPath})
-      .reply(200, createMockTransactionsResponse(mockTransactions));
+    mockTransactionList(mockTransactions);
 
     const expectedUpdateBody = JSON.stringify({
       transaction: {
@@ -446,14 +409,7 @@ describe('processActions', () => {
       },
     });
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({
-        path: '/v1/transactions/123',
-        method: 'PUT',
-        body: expectedUpdateBody,
-      })
-      .reply(200, {success: true});
+    mockTransactionUpdate(123, expectedUpdateBody);
 
     await processActions(env);
 
@@ -488,10 +444,7 @@ describe('processActions', () => {
       }),
     ];
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({path: transactionsListPath})
-      .reply(200, createMockTransactionsResponse(mockTransactions));
+    mockTransactionList(mockTransactions);
 
     const expectedUpdateBody = JSON.stringify({
       split: [
@@ -500,14 +453,7 @@ describe('processActions', () => {
       ],
     });
 
-    fetchMock
-      .get('https://dev.lunchmoney.app')
-      .intercept({
-        path: '/v1/transactions/789',
-        method: 'PUT',
-        body: expectedUpdateBody,
-      })
-      .reply(200, {success: true});
+    mockTransactionUpdate(789, expectedUpdateBody);
 
     await processActions(env);
 

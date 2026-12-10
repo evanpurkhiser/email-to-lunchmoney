@@ -1,6 +1,6 @@
-import {env} from 'cloudflare:test';
+import {env} from 'cloudflare:workers';
 import {subDays} from 'date-fns';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {checkOldActionEntries} from './old-actions-checker';
 import * as telegram from './telegram';
@@ -14,6 +14,8 @@ describe('checkOldActionEntries', () => {
 
     vi.spyOn(telegram, 'sendTelegramMessage').mockResolvedValue();
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   it('should do nothing when no old actions exist', async () => {
     await checkOldActionEntries(env);
@@ -47,7 +49,10 @@ describe('checkOldActionEntries', () => {
     ].join('\n');
 
     expect(telegram.sendTelegramMessage).toHaveBeenCalledOnce();
-    expect(telegram.sendTelegramMessage).toHaveBeenCalledWith(env, expectedMessage);
+    const [notificationEnv, message] = vi.mocked(telegram.sendTelegramMessage).mock
+      .calls[0];
+    expect(notificationEnv).toBe(env);
+    expect(message).toBe(expectedMessage);
 
     const {results} = await env.DB.prepare(
       'SELECT old_entry_notified FROM lunchmoney_actions WHERE source = ?',
@@ -114,7 +119,10 @@ describe('checkOldActionEntries', () => {
     ].join('\n');
 
     expect(telegram.sendTelegramMessage).toHaveBeenCalledOnce();
-    expect(telegram.sendTelegramMessage).toHaveBeenCalledWith(env, expectedMessage);
+    const [notificationEnv, message] = vi.mocked(telegram.sendTelegramMessage).mock
+      .calls[0];
+    expect(notificationEnv).toBe(env);
+    expect(message).toBe(expectedMessage);
   });
 
   it('should not notify about recent actions', async () => {
@@ -176,6 +184,9 @@ describe('checkOldActionEntries', () => {
     ].join('\n');
 
     expect(telegram.sendTelegramMessage).toHaveBeenCalledOnce();
-    expect(telegram.sendTelegramMessage).toHaveBeenCalledWith(env, expectedMessage);
+    const [notificationEnv, message] = vi.mocked(telegram.sendTelegramMessage).mock
+      .calls[0];
+    expect(notificationEnv).toBe(env);
+    expect(message).toBe(expectedMessage);
   });
 });

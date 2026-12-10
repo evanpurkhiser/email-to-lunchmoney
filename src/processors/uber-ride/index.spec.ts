@@ -1,4 +1,4 @@
-import {env} from 'cloudflare:test';
+import {env} from 'cloudflare:workers';
 import PostalMime from 'postal-mime';
 import {expect, test} from 'vitest';
 
