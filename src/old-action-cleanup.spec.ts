@@ -1,4 +1,4 @@
-import {env} from 'cloudflare:test';
+import {env} from 'cloudflare:workers';
 import {subDays} from 'date-fns';
 import {beforeEach, describe, expect, it} from 'vitest';
 

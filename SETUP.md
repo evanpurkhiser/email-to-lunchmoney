@@ -336,14 +336,13 @@ Now you'll deploy the main processing service on Cloudflare Workers.
 From the root of the repository:
 
 ```bash
-npm install -g wrangler
 pnpm install
 ```
 
 ### 3.2 Authenticate with Cloudflare
 
 ```bash
-wrangler login
+pnpm exec cf auth login
 ```
 
 This will open a browser window to authenticate with your Cloudflare account.
@@ -353,40 +352,27 @@ This will open a browser window to authenticate with your Cloudflare account.
 The service uses Cloudflare D1 (SQLite) to store pending actions.
 
 ```bash
-wrangler d1 create email-to-lunchmoney
+pnpm exec cf d1 create --name email-to-lunchmoney
 ```
 
 This will output a database ID.
 Copy it.
 
-### 3.4 Update wrangler.jsonc
+### 3.4 Set the Database ID
 
-Open `wrangler.jsonc` and update the placeholder values:
+Export the database ID returned by Cloudflare so the Worker configuration
+and D1 commands use the same database.
 
-1. **Replace the database ID** with the ID from the previous step:
-
-   ```jsonc
-   "database_id": "YOUR_DATABASE_ID_HERE"  // Replace with your database ID
-   ```
-
-The `wrangler.jsonc` should have the database configuration like:
-
-```jsonc
-{
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "email-to-lunchmoney",
-      "database_id": "your-actual-database-id-here",
-    },
-  ],
-}
+```bash
+export DATABASE_ID=your-database-id
 ```
+
+Set the `DATABASE_ID` repository variable to the same value for GitHub Actions.
 
 ### 3.5 Apply Database Migrations
 
 ```bash
-wrangler d1 migrations apply email-to-lunchmoney --remote
+pnpm exec cf d1 migrations apply "$DATABASE_ID"
 ```
 
 This creates the necessary database tables in your remote Cloudflare database.
@@ -394,7 +380,7 @@ This creates the necessary database tables in your remote Cloudflare database.
 ### 3.6 Deploy the Worker
 
 ```bash
-wrangler deploy
+pnpm run deploy
 ```
 
 This will:
@@ -404,19 +390,11 @@ This will:
 - Configure the scheduled trigger (every 30 minutes)
 - Set up the HTTP /ingest endpoint
 
-You should see output indicating successful deployment:
-
-```text
-Published email-to-lunchmoney (X.XX sec)
-  https://email-to-lunchmoney.your-subdomain.workers.dev
-```
-
-**Important:** Copy this Worker URL - you'll need it to configure the
-`INGEST_URL` in your Apps Script properties (in Step 4.1).
+Use the Worker URL from the deployment output to configure the Apps Script.
 
 ## 4. Service Configuration
 
-Finally, configure the service with your API tokens and optional settings.
+Configure the service with your API tokens and optional settings.
 
 ### 4.1 Required Secrets and Configuration
 
@@ -438,7 +416,7 @@ Copy this token.
 Set it as a Cloudflare secret:
 
 ```bash
-wrangler secret put INGEST_TOKEN
+pnpm exec cf workers secrets update --worker email-to-lunchmoney INGEST_TOKEN
 ```
 
 Paste your token when prompted.
@@ -454,7 +432,7 @@ Step 5.
 4. Copy the token and set it in Cloudflare:
 
    ```bash
-   wrangler secret put LUNCHMONEY_API_KEY
+   pnpm exec cf workers secrets update --worker email-to-lunchmoney LUNCHMONEY_API_KEY
    ```
 
    Paste your token when prompted.
@@ -467,7 +445,7 @@ Step 5.
 4. Copy the key and set it in Cloudflare:
 
    ```bash
-   wrangler secret put OPENAI_API_KEY
+   pnpm exec cf workers secrets update --worker email-to-lunchmoney OPENAI_API_KEY
    ```
 
    Paste your key when prompted.
@@ -499,7 +477,7 @@ If you want to enable Telegram notifications:
 4. Set the token in Cloudflare:
 
    ```bash
-   wrangler secret put TELEGRAM_TOKEN
+   pnpm exec cf workers secrets update --worker email-to-lunchmoney TELEGRAM_TOKEN
    ```
 
 #### Get Your Chat ID
@@ -510,7 +488,7 @@ If you want to enable Telegram notifications:
 4. Set the chat ID in Cloudflare:
 
    ```bash
-   wrangler secret put TELEGRAM_CHAT_ID
+   pnpm exec cf workers secrets update --worker email-to-lunchmoney TELEGRAM_CHAT_ID
    ```
 
 **What notifications will I receive?**
@@ -530,7 +508,7 @@ If you want centralized error tracking (recommended for production use):
 4. Set the DSN as a secret in Cloudflare:
 
    ```bash
-   wrangler secret put SENTRY_DSN
+   pnpm exec cf workers secrets update --worker email-to-lunchmoney SENTRY_DSN
    ```
 
    Paste your DSN when prompted (e.g., `https://...@...sentry.io/...`)
@@ -543,7 +521,7 @@ Additional configuration is available in the source code:
   Actions older than this trigger notifications.
 - **Cleanup Threshold** (`src/old-action-cleanup.ts`): Currently 30 days.
   Notified actions older than this are deleted.
-- **Scheduled Frequency** (`wrangler.jsonc`): Currently every 30 minutes
+- **Scheduled Frequency** (`cloudflare.config.ts`): Currently every 30 minutes
   (`*/30 * * * *`)
 
 ## 5. Configure Apps Script
@@ -656,7 +634,7 @@ Once the manual test works, verify the automatic trigger:
 View logs in Cloudflare to confirm the email was received and processed:
 
 ```bash
-wrangler tail
+pnpm exec cf observability tail --worker email-to-lunchmoney
 ```
 
 Or view logs in the Cloudflare dashboard:
@@ -677,7 +655,7 @@ You should see log entries indicating:
 View pending actions in the D1 database:
 
 ```bash
-wrangler d1 execute email-to-lunchmoney --command "SELECT * FROM lunchmoney_actions"
+pnpm exec cf d1 query "$DATABASE_ID" --sql "SELECT * FROM lunchmoney_actions"
 ```
 
 You should see entries with:
@@ -711,13 +689,13 @@ you can remove the test entry from the database:
 
 ```bash
 # Remove the most recent action
-wrangler d1 execute email-to-lunchmoney --remote --command "DELETE FROM lunchmoney_actions WHERE id = (SELECT id FROM lunchmoney_actions ORDER BY date_created DESC LIMIT 1)"
+pnpm exec cf d1 query "$DATABASE_ID" --sql "DELETE FROM lunchmoney_actions WHERE id = (SELECT id FROM lunchmoney_actions ORDER BY date_created DESC LIMIT 1)"
 ```
 
 Or to clear all actions:
 
 ```bash
-wrangler d1 execute email-to-lunchmoney --remote --command "DELETE FROM lunchmoney_actions"
+pnpm exec cf d1 query "$DATABASE_ID" --sql "DELETE FROM lunchmoney_actions"
 ```
 
 ## Troubleshooting
@@ -732,12 +710,14 @@ wrangler d1 execute email-to-lunchmoney --remote --command "DELETE FROM lunchmon
 
 ### Emails Not Being Processed
 
-- Check Cloudflare Worker logs: `wrangler tail`
+- Check Cloudflare Worker logs:
+  `pnpm exec cf observability tail --worker email-to-lunchmoney`
 - Verify the `INGEST_TOKEN` matches between Worker secrets
   and Apps Script properties
 - Verify the `INGEST_URL` in Apps Script points to the correct Worker endpoint
   (should end with `/ingest`)
-- Check that your worker is deployed: `wrangler deployments list`
+- Check the Worker deployment with
+  `pnpm exec cf workers deployments list --worker email-to-lunchmoney`
 - Test the endpoint directly with curl:
 
   ```bash
@@ -757,15 +737,16 @@ wrangler d1 execute email-to-lunchmoney --remote --command "DELETE FROM lunchmon
 
 ### OpenAI API Errors
 
-- Verify your OpenAI API key is valid: `wrangler secret list`
+- Verify your OpenAI API key is valid:
+  `pnpm exec cf workers secrets list --worker email-to-lunchmoney`
 - Check your OpenAI account has available credits
 - Review error messages in Cloudflare logs or Sentry
 
 ### D1 Database Errors
 
 - Ensure migrations were applied:
-  `wrangler d1 migrations list email-to-lunchmoney`
-- Check database binding is correct in `wrangler.jsonc`
+  `pnpm exec cf d1 migrations list "$DATABASE_ID"`
+- Check database binding is correct in `cloudflare.config.ts`
 - View recent queries in Cloudflare dashboard (D1 → Select database → Metrics)
 
 ## Maintenance
@@ -773,7 +754,7 @@ wrangler d1 execute email-to-lunchmoney --remote --command "DELETE FROM lunchmon
 ### Viewing Pending Actions
 
 ```bash
-wrangler d1 execute email-to-lunchmoney --command "SELECT * FROM lunchmoney_actions ORDER BY date_created DESC"
+pnpm exec cf d1 query "$DATABASE_ID" --sql "SELECT * FROM lunchmoney_actions ORDER BY date_created DESC"
 ```
 
 ### Manually Deleting an Action
@@ -781,26 +762,28 @@ wrangler d1 execute email-to-lunchmoney --command "SELECT * FROM lunchmoney_acti
 If an action is stuck or incorrect:
 
 ```bash
-wrangler d1 execute email-to-lunchmoney --command "DELETE FROM lunchmoney_actions WHERE id = <ID>"
+pnpm exec cf d1 raw "$DATABASE_ID" --local --sql "DELETE FROM lunchmoney_actions WHERE id = <ID>"
 ```
 
 ### Updating Configuration
 
-After changing configuration in `wrangler.jsonc` or source code:
+After changing configuration in `cloudflare.config.ts` or source code:
 
 ```bash
-wrangler deploy
+pnpm run deploy
 ```
 
 After changing secrets:
 
 ```bash
-wrangler secret put SECRET_NAME
+pnpm exec cf workers secrets update --worker email-to-lunchmoney SECRET_NAME
 ```
 
 ### Monitoring
 
-- **Worker Logs:** `wrangler tail` or Cloudflare dashboard
+- **Worker Logs:**
+  `pnpm exec cf observability tail --worker email-to-lunchmoney` or Cloudflare
+  dashboard
 - **D1 Database:** Cloudflare dashboard → D1 → Select database
 - **Sentry:** [sentry.io](https://sentry.io) (if configured)
 - **Telegram:** Receive notifications for old unprocessed actions

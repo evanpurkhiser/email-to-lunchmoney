@@ -1,5 +1,5 @@
 [files]
-extend-exclude = ["**/*.eml", "worker-configuration.d.ts"]
+extend-exclude = ["**/*.eml"]
 
 [default.extend-words]
 als = "als"

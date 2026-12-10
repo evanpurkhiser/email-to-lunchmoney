@@ -67,7 +67,7 @@ export const vendorEmailProcessor: EmailProcessor = {
 Create an `index.spec.ts` file with tests for your parser:
 
 ```typescript
-import {env} from 'cloudflare:test';
+import {env} from 'cloudflare:workers';
 import PostalMime from 'postal-mime';
 import {expect, test} from 'vitest';
 
