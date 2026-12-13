@@ -367,8 +367,6 @@ and D1 commands use the same database.
 export DATABASE_ID=your-database-id
 ```
 
-Set the `DATABASE_ID` repository variable to the same value for GitHub Actions.
-
 ### 3.5 Apply Database Migrations
 
 ```bash
@@ -391,6 +389,22 @@ This will:
 - Set up the HTTP /ingest endpoint
 
 Use the Worker URL from the deployment output to configure the Apps Script.
+
+### 3.7 Deploy Automatically With Workers Builds
+
+To deploy on pushes to `main`,
+connect the existing Worker to the GitHub repository in the Worker's
+**Settings > Builds**.
+Set `DATABASE_ID` in the build environment
+and select a build token with permission to deploy the Worker
+and apply D1 migrations.
+Use these commands for production builds.
+
+- Build command — `pnpm run test --run`
+- Deploy command —
+  `pnpm exec cf d1 migrations apply "$DATABASE_ID" && pnpm run deploy`
+
+Leave preview builds disabled when using the production database.
 
 ## 4. Service Configuration
 
